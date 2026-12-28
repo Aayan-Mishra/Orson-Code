@@ -129,7 +129,7 @@ fn token(ids: &[Id]) -> Result<HANDLE> {
         let groups = &*groups.as_ptr().cast::<TOKEN_GROUPS>();
         // This sign-in. Programs with a window need it for the desktop.
         let session = std::slice::from_raw_parts(groups.Groups.as_ptr(), groups.GroupCount as usize).iter().find(|g| g.Attributes & LOGON == LOGON).map(|g| g.Sid);
-        let list: Vec<SID_AND_ATTRIBUTES> = ids.iter().map(|i| i.0).chain([everyone.as_mut_ptr().cast()]).chain(session).map(|Sid| SID_AND_ATTRIBUTES { Sid, Attributes: 0 }).collect();
+        let list: Vec<SID_AND_ATTRIBUTES> = ids.iter().map(|i| i.0).chain([everyone.as_mut_ptr().cast()]).chain(session).map(|sid| SID_AND_ATTRIBUTES { Sid: sid, Attributes: 0 }).collect();
         let mut new = null_mut();
         ok(CreateRestrictedToken(own, DISABLE_MAX_PRIVILEGE | LUA_TOKEN | WRITE_RESTRICTED, 0, null(), 0, null(), list.len() as u32, list.as_ptr(), &mut new))?;
         CloseHandle(own);

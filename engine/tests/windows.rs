@@ -199,7 +199,7 @@ fn an_agent_fixes_something_and_it_gets_applied() {
     let id = a.start("write");
     let t = a.settle(&id);
     let said = a.events(&id);
-    assert_eq!(t.turns[0].outcome, Some(Outcome::Passed), "{t:?}\n{said}");
+    assert_eq!((t.turns[0].outcome, t.turns[0].passed), (Some(Outcome::Done), Some(true)), "{t:?}\n{said}");
     assert!(said.contains("Fix it, \\\"please\\\""), "{said}");
     assert_eq!(std::fs::read_to_string(a.project.join("answer.txt")).unwrap().trim(), "wrong", "the user's folder is only changed on Apply");
     a.call("apply", json!({ "thread": id })).unwrap();

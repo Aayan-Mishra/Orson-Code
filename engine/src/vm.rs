@@ -92,7 +92,8 @@ fn boot(data_dir: &Path, source: &Path, image: &str, cmd: &str, cancel: &Cancel,
     // Docker on Linux writes as root, which would leave files here nobody else can delete.
     let own = if LINUX && bin == "docker" { let (user, group) = os::ids(); format!("trap 'chown -R {user}:{group} /work /cache' EXIT\n") } else { String::new() };
     let mut argv: Vec<String> = vec![bin.into(), "run".into(), "--rm".into(), "--name".into(), name.clone(), "--memory".into(), format!("{}M", vm_memory_mb()), "--cpus".into(), "2".into()];
-    if bin == "container" { argv.extend(["--progress".into(), "none".into()]); }
+    // Or how the download of an image goes would be in the command's output.
+    if bin == "container" { argv.extend(["--progress".into(), "none".into()]); } else { argv.push("--quiet".into()); }
     argv.extend(["--volume".into(), format!("{}:/work", source.display()), "--volume".into(), format!("{}:/cache", cache.display()), "--workdir".into(), "/work".into()]);
     for e in ["CI=1", "npm_config_cache=/cache/npm", "PIP_CACHE_DIR=/cache/pip", "npm_config_update_notifier=false"] { argv.extend(["--env".into(), e.into()]); }
     argv.extend([image.into(), "sh".into(), "-c".into(), format!("echo {STARTED}\n{own}{cmd}")]);

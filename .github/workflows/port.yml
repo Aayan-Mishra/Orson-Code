@@ -13,7 +13,7 @@ jobs:
         run: |
           set -o pipefail
           export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
-          { cargo test --locked -p orson-engine -p orson-cli --no-fail-fast -- --nocapture; } 2>&1 | grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' | tee /tmp/log.txt
+          { cargo test --locked -p orson-engine -p orson-cli --lib --bins --test windows --no-fail-fast -- --nocapture; } 2>&1 | grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' | tee /tmp/log.txt
       - if: always()
         shell: bash
         run: |

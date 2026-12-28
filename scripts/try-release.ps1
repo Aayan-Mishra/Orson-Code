@@ -23,7 +23,8 @@ $env:ORSON_FROM = $source
 Get-Content -Raw install.ps1 | Invoke-Expression
 Must 'this window goes on, as it was' (-not (Get-Command Install-OrsonCode -ErrorAction SilentlyContinue) -and -not (Test-Path Variable:\orsonCode) -and $ErrorActionPreference -eq 'Stop')
 Step 'From Git Bash'
-$o = & 'C:\Program Files\Git\bin\bash.exe' -c "./install.sh --check --from '$($source -replace '\\', '/')'" | Out-String; $last = "code $LASTEXITCODE, $o"; Write-Host $o
+# With what goes wrong as well. Without it, this once failed on GitHub and said nothing.
+$o = & 'C:\Program Files\Git\bin\bash.exe' -c "./install.sh --check --from '$($source -replace '\\', '/')' 2>&1" | Out-String; $last = "code $LASTEXITCODE, $o"; Write-Host $o
 Must 'it hands over' ($o -match 'This PC' -and $o -match 'only a look')
 Step 'Over an older version that is open'
 Set-Content "$app\VERSION" '0.0.1'

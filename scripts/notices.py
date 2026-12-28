@@ -66,7 +66,7 @@ bytext = {}
 for n, v, l, r, t in items:
     for x in t or [f"(No license file included. Declared license: {l}. See {r})"]: bytext.setdefault(x, []).append(f"{n} {v}".strip())
 with open("THIRD-PARTY.txt", "w", encoding="utf-8") as f:
-    f.write("Orson Code includes the libraries below. Thank you to everyone who made them.\nAgent names and logos are trademarks of their owners. Orson Code isn't affiliated with or endorsed by them.\n\n")
+    f.write("Orson Code includes the libraries below. Thank you to everyone who made them.\nAgent names and logos are trademarks of their owners. Orson Code isn't affiliated with or endorsed by them.\n\nThe intelligence scores of models are based on the Epoch Capabilities Index by Epoch AI, https://epoch.ai/benchmarks/eci,\nused under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. Orson turns the index into a score out of 5.\n\n")
     for n, v, l, r, _ in items: f.write(f"{n} {v}  {l}  {r}\n".replace("   ", "  "))
     for x, who in bytext.items(): f.write("\n" + "=" * 78 + "\n" + ", ".join(who) + "\n" + "-" * 78 + "\n" + x + "\n")
 count = {}

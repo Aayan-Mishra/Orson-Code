@@ -10,7 +10,7 @@ use std::path::Path;
 
 struct Maker { id: &'static str, install: &'static str, windows: &'static str, sign_in: &'static str, update: &'static str, page: &'static str }
 /// From each maker's own documentation, as of 28 December 2026. `windows` is for its PowerShell.
-const MAKERS: [Maker; 8] = [
+const MAKERS: [Maker; 9] = [
     Maker { id: "claude", install: "curl -fsSL https://claude.ai/install.sh | bash", windows: "irm https://claude.ai/install.ps1 | iex", sign_in: "claude auth login", update: "claude update", page: "https://code.claude.com/docs/en/setup" },
     Maker { id: "codex", install: "curl -fsSL https://chatgpt.com/codex/install.sh | sh", windows: "irm https://chatgpt.com/codex/install.ps1 | iex", sign_in: "codex login", update: "codex update", page: "https://github.com/openai/codex" },
     Maker { id: "antigravity", install: "curl -fsSL https://antigravity.google/cli/install.sh | bash", windows: "irm https://antigravity.google/cli/install.ps1 | iex", sign_in: "agy login", update: "agy update", page: "https://antigravity.google/docs/cli/install" },
@@ -19,6 +19,7 @@ const MAKERS: [Maker; 8] = [
     Maker { id: "muse", install: "curl -fsSL https://dev.meta.ai/install.sh | bash", windows: "irm https://dev.meta.ai/install.ps1 | iex", sign_in: "muse", update: "", page: "https://dev.meta.ai/docs/muse-code" },
     Maker { id: "devin", install: "curl -fsSL https://cli.devin.ai/install.sh | bash", windows: "irm https://cli.devin.ai/install.ps1 | iex", sign_in: "devin auth login", update: "devin update", page: "https://docs.devin.ai/cli" },
     Maker { id: "opencode", install: "curl -fsSL https://opencode.ai/v2/install | bash", windows: "npm install -g @opencode/cli", sign_in: "opencode auth login --standalone", update: "opencode upgrade", page: "https://opencode.ai/docs" },
+    Maker { id: "hermes", install: "curl -fsSL https://hermesagent.com/install.sh | bash", windows: "irm https://hermesagent.com/install.ps1 | iex", sign_in: "hermes model", update: "hermes update", page: "https://hermes-agent.nousresearch.com/docs/getting-started/installation" },
     Maker { id: "local", install: "curl -fsSL https://ollama.com/install.sh | sh", windows: "irm https://ollama.com/install.ps1 | iex", sign_in: "", update: "", page: "https://ollama.com/download" },
 ];
 /// Installers that would otherwise stop to ask whether to start what they installed.

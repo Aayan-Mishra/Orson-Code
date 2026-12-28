@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { call } from "./api.ts";
-import { Button, Face, Icon, Logo, Menu, NEED, Option, Row, Segs, Tap, arrows, shortModel } from "./bits.tsx";
+import { Button, Face, Icon, Logo, Menu, NEED, Option, Row, Segs, Ring, Tap, arrows, shortModel } from "./bits.tsx";
 import { AUTO, attempt, chooseProject, drafts, fixIt, go, set, use } from "./store.ts";
 import type { Access, AgentInfo, Check, Member, Picked, Standing, Task } from "./types.ts";
 
@@ -23,15 +23,37 @@ export function usePicks(project: string | null, on = true): Picked[] | null {
   return picks;
 }
 const NONE: Standing[] = [];
-const MAKERS: Record<string, string> = { opencode: "OpenCode", nvidia: "NVIDIA", openai: "OpenAI", openrouter: "OpenRouter", github: "GitHub", "github-copilot": "GitHub Copilot", xai: "xAI", deepseek: "DeepSeek", ollama: "Ollama", lmstudio: "LM Studio" };
+const MAKERS: Record<string, string> = { opencode: "OpenCode", nous: "Nous Portal", custom: "your own server", nvidia: "NVIDIA", openai: "OpenAI", openrouter: "OpenRouter", github: "GitHub", "github-copilot": "GitHub Copilot", xai: "xAI", deepseek: "DeepSeek", ollama: "Ollama", lmstudio: "LM Studio" };
 const maker = (id: string) => MAKERS[id] ?? id[0]!.toUpperCase() + id.slice(1).replaceAll("-", " ");
-/** An agent's models, by where they come from if it gets them from several places. */
+/** An agent's models, by where they come from if it gets them from several places. Older ones come last. */
 function grouped(a: AgentInfo): [string, string[]][] {
-  if (a.id === "local") return a.models.length ? [["On this computer", a.models]] : [];
+  if (a.id === "local") return [["", a.models]];
   const by = new Map<string, string[]>();
-  for (const m of a.models) { const k = m.includes("/") ? m.slice(0, m.indexOf("/")) : ""; by.set(k, [...(by.get(k) ?? []), m]); }
-  return [...by].map(([k, list]) => [k ? `From ${maker(k)}` : "Models", list]);
+  for (const m of a.models) { const from = m.indexOf(a.id === "hermes" ? ":" : "/"), k = a.about[m]?.older ? "Earlier versions" : from > 0 ? `From ${maker(m.slice(0, from))}` : ""; by.set(k, [...(by.get(k) ?? []), m]); }
+  return [...by].sort(([a], [b]) => +(a === "Earlier versions") - +(b === "Earlier versions"));
 }
+/** The listed model behind a short name. */
+const real = (a: AgentInfo | undefined, m: string | undefined) => m && (a?.about[m]?.is ?? m);
+const SCORES = [["price", "Price"], ["smart", "Intelligence"], ["fast", "Speed"]] as const;
+const money = (n: number) => `$${n % 1 ? n.toFixed(2) : n}`;
+const price = (a: AgentInfo, m: string, x = a.about[m]) => !x?.cost ? m === "default" ? "Depends on what it’s set to" : "No price to go by" : x.cost[1] ? `${money(x.cost[0])} in, ${money(x.cost[1])} out per million tokens without a plan` : a.id === "local" ? "Free. Its speed depends on this computer" : `Free through ${a.name}`;
+const EFFORT: Record<string, string> = { minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+/** The same model at different efforts belongs together. Gives each model's ids. */
+function byModel(a: AgentInfo, list: string[]): string[][] {
+  const by = new Map<string, string[]>();
+  for (const m of list) { const e = a.about[m]?.effort, k = e ? m.slice(0, -e.length) : m; by.set(k, [...(by.get(k) ?? []), m]); }
+  return [...by.values()];
+}
+/** A model, what it's good at, and how it scores. */
+function Model({ a, m, name, on, from, tried, onSee, onPick }: { a: AgentInfo; m: string; name?: string; on: boolean; /** Say whose it is. */ from?: boolean; tried: string; onSee: () => void; onPick: () => void }) {
+  const x = a.about[m];
+  return <button type="button" className={`row model ${on ? "on" : ""}`} aria-pressed={on} title={x?.note ? `${m}\n${x.note}` : m} onClick={onPick} onPointerEnter={onSee} onFocus={onSee}>
+    {from && <Logo agent={a.id} />}
+    <span className="grow about"><span className="line"><b className="cut">{name ?? x?.name ?? shortModel(m)}</b>{on && <Icon name="check" size={13} weight={2.4} />}{tried && <span className="small t3 tried">{tried}</span>}</span><span className="cut small t3">{from && `${a.name}${x?.note ? ". " : ""}`}{x?.note}</span></span>
+    <span className="scores">{SCORES.map(([k, name]) => <span key={k} role="img" aria-label={x?.[k] ? `${name} ${x[k]} out of 5` : `${name} unknown`} title={x?.[k] ? `${name}: ${x[k]} out of 5` : `${name}: nothing to go by`}><em>{name}</em>{x?.[k] ? [1, 2, 3, 4, 5].map((n) => <i key={n} className={n <= x[k]! ? "on" : ""} />) : <s />}</span>)}</span>
+  </button>;
+}
+const Heads = ({ children }: { children: ReactNode }) => <h3 className="heads"><span className="cut grow">{children}</span>{SCORES.map(([k, name]) => <span key={k} className="head" aria-hidden>{name}</span>)}</h3>;
 
 /** Close when the user clicks somewhere else. */
 function useAway(box: React.RefObject<HTMLElement | null>, onClose: () => void) {
@@ -48,7 +70,7 @@ function Members({ team, onPick, onClose, className }: { team: Member[]; onPick:
   useAway(box, onClose);
   useEffect(() => box.current?.querySelector("button")?.focus(), []);
   return <section ref={box} className={className} aria-label="Team" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } else arrows(e, box.current!); }}><div className="members">
-    {team.map((m, n) => <button type="button" key={n} className="row" onClick={() => onPick(n)}><Face agent={m.agent} /><span className="cut">{agents?.find((a) => a.id === m.agent)?.name ?? m.agent}</span><span className="cut grow t3">{shortModel(m.model)}</span>{!n && <span className="small t3">Leads</span>}<Icon name="chevron-right" size={14} className="ico" /></button>)}
+    {team.map((m, n) => <button type="button" key={n} className="row" onClick={() => onPick(n)}><Face agent={m.agent} /><span className="cut">{agents?.find((a) => a.id === m.agent)?.name ?? m.agent}</span><span className="cut grow t3">{agents?.find((a) => a.id === m.agent)?.about[m.model]?.name ?? shortModel(m.model)}</span>{!n && <span className="small t3">Leads</span>}<Icon name="chevron-right" size={14} className="ico" /></button>)}
     <button type="button" className="row add" onClick={() => onPick(team.length)}><Icon name="plus" />Add another agent</button></div></section>;
 }
 /** Who works on something: an agent and one of its models. */
@@ -63,11 +85,12 @@ export function Picker({ team, at, project, onTeam, onClose, onBack, auto = true
   const shown = agents?.find((a) => a.id === tab), typed = find.trim();
   // It hands work to one agent at a time, so it takes the place of a whole team.
   const canAuto = auto && at === 0, picks = usePicks(project, canAuto && tab === AUTO.agent);
-  const note = (agent: string, model: string) => { const r = standings.find((x) => x.agent === agent && x.model === model); return r ? `${r.firstTry} of ${r.checked}` : ""; };
+  const note = (agent: string, model: string) => { const r = standings.find((x) => x.agent === agent && x.model === model); return r ? `Passed ${r.firstTry} of ${r.checked} first try` : ""; };
+  const [seen, see] = useState<[AgentInfo, string]>();
   const choose = (agent: string, model: string) => { onTeam(Object.assign([...team], { [at]: { agent, model } })); back(); };
   const hits = useMemo(() => {
     const words = typed.toLowerCase().split(/\s+/);
-    return typed ? (agents ?? []).filter((a) => a.ready).flatMap((a) => a.models.filter((m) => words.every((w) => `${m} ${a.name}`.toLowerCase().includes(w))).map((m) => ({ a, m }))).slice(0, 80) : [];
+    return typed ? (agents ?? []).filter((a) => a.ready).flatMap((a) => a.models.filter((m) => words.every((w) => `${m} ${a.about[m]?.name} ${a.name}`.toLowerCase().includes(w))).map((m) => ({ a, m }))).sort((x, y) => +!!x.a.about[x.m]?.older - +!!y.a.about[y.m]?.older).slice(0, 80) : [];
   }, [agents, typed]);
   useAway(box, onClose);
   const keys = (e: React.KeyboardEvent) => {
@@ -78,27 +101,48 @@ export function Picker({ team, at, project, onTeam, onClose, onBack, auto = true
     arrows(e, (e.target as HTMLElement).closest<HTMLElement>(".who, .which") ?? box.current!);
   };
   const setup = setups.find((s) => s.tool === tab && s.running);
+  // It only says in a conversation which models it has, so it's asked once someone wants to know.
+  const quiet = shown?.id === "hermes" && shown.ready && shown.models.length < 2, [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!quiet) return;
+    let gone = false;
+    const done = () => { if (!gone) setAsking(false); };
+    setAsking(true); call("models", { agent: "hermes" }).then(done, done);
+    return () => { gone = true; setAsking(false); };
+  }, [quiet]);
+  // The one under the pointer, else the one that's chosen.
+  const [who, which] = seen && (typed || seen[0].id === tab) ? seen : [shown, shown?.id === mine?.agent ? real(shown, mine?.model) : shown?.models[0]];
+  const scored = typed ? hits.length > 0 : !!shown?.ready && tab !== AUTO.agent;
   return <section ref={box} className={className} aria-label="Choose an agent and a model" onKeyDown={keys}>
     <label>{onBack ? <Tap icon="arrow-left" label="Back to the team" style={{ margin: "0 -4px 0 -8px" }} onClick={onBack} /> : <Icon name="search" size={15} />}<input autoFocus type="text" spellCheck={false} aria-label="Search every agent's models" placeholder="Search every agent's models" value={find} onChange={(e) => setFind(e.target.value)} /></label>
     {typed ? <div className="lists"><div className="which" role="group" aria-label="Matching models">
-      {hits.map(({ a, m }) => <button type="button" className="row" key={`${a.id} ${m}`} title={m} onClick={() => choose(a.id, m)}><Logo agent={a.id} /><span className="cut" style={{ color: "var(--t1)" }}>{shortModel(m)}</span><span className="cut grow">{a.name}</span><span className="n small t3 wide">{note(a.id, m)}</span></button>)}
+      {hits.length > 0 && <Heads>{hits.length === 1 ? "1 match" : `${hits.length} matches`}</Heads>}
+      {hits.map(({ a, m }) => <Model key={`${a.id} ${m}`} a={a} m={m} from on={mine?.agent === a.id && real(a, mine.model) === m} tried={note(a.id, m)} onSee={() => see([a, m])} onPick={() => choose(a.id, m)} />)}
       {!hits.length && <p className="t2" style={{ padding: 8 }}>No agent lists a model like that.</p>}
       {shown?.ready && shown.id !== "local" && <Row icon="pencil" onClick={() => choose(shown.id, typed)}>Use “{typed}” with {shown.name}</Row>}
     </div></div> : <div className="lists">
-      <div className="who" role="group" aria-label="Agents">{canAuto && agents && <button type="button" className={`row ${tab === AUTO.agent ? "on" : ""}`} aria-pressed={tab === AUTO.agent} onClick={() => setTab(AUTO.agent)}><Logo agent="auto" /><span className="cut grow">Auto</span></button>}{agents?.map((a) => <button type="button" key={a.id} className={`row ${a.id === tab ? "on" : ""} ${a.ready ? "" : "off"}`} aria-pressed={a.id === tab} onClick={() => setTab(a.id)}><Logo agent={a.id} /><span className="cut grow">{a.name}</span>{!a.ready && a.fix && <span className="small t3 wide">{NEED[a.fix.need][0]}</span>}</button>)}</div>
+      <div className="who" role="group" aria-label="Agents">{canAuto && agents && <button type="button" className={`row ${tab === AUTO.agent ? "on" : ""}`} aria-pressed={tab === AUTO.agent} onClick={() => setTab(AUTO.agent)}><Logo agent="auto" /><span className="cut grow">Auto</span></button>}{agents?.map((a) => <button type="button" key={a.id} className={`row ${a.id === tab ? "on" : ""} ${a.ready ? "" : "off"}`} aria-pressed={a.id === tab} title={a.name} onClick={() => setTab(a.id)}><Logo agent={a.id} /><span className="cut grow">{a.name}</span>{!a.ready && a.fix && <span className="small t3 wide">{NEED[a.fix.need][0]}</span>}</button>)}</div>
       {canAuto && tab === AUTO.agent ? <div className="which" role="group" aria-label="Auto">
         <button type="button" className={`row ${mine?.agent === AUTO.agent ? "on" : ""}`} aria-pressed={mine?.agent === AUTO.agent} onClick={() => { onTeam([AUTO]); onClose(); }}><span className="cut" style={{ color: "var(--t1)" }}>Let Orson choose</span><span className="grow">{mine?.agent === AUTO.agent && <Icon name="check" size={14} weight={2.2} />}</span></button>
         <p className="small t3" style={{ padding: "4px 8px 6px", textWrap: "pretty" }}>Each message goes to whoever has the best results at that kind of task.{team.length > 1 ? " It works alone, without a team." : ""}</p>
         {!!picks?.length && <><h3>Right now that’s</h3>{picks.map((p) => <div key={p.task} className="line would" title={`${p.agentName}: ${p.why}`}><span className="cut grow">{TASKS[p.task]}</span><Logo agent={p.agent} size={14} /><span className="cut">{p.agentName}</span></div>)}</>}
       </div> : <div className="which" role="group" aria-label={`${shown?.name ?? "Agent"}'s models`}>
         {!agents && <p className="t2" style={{ padding: 8 }}>Looking for agents…</p>}
-        {shown?.ready && grouped(shown).map(([label, list], i) => <div key={label}><h3><span className="cut grow">{label}</span>{!i && list.some((m) => note(shown.id, m)) && <span className="wide">Passed first try</span>}</h3>
-          {list.map((m) => { const on = mine?.agent === shown.id && mine.model === m; return <button type="button" key={m} className={`row ${on ? "on" : ""}`} aria-pressed={on} title={m} onClick={() => choose(shown.id, m)}><span className="cut">{shortModel(m)}</span><span className="grow">{on && <Icon name="check" size={14} weight={2.2} />}</span><span className="n small t3 wide">{note(shown.id, m)}</span></button>; })}</div>)}
+        {shown?.ready && <Heads>{shown.id === "local" ? "On this computer" : "Models"}</Heads>}
+        {shown?.ready && grouped(shown).map(([label, list]) => <div key={label}>{label && <h3>{label}</h3>}
+          {byModel(shown, list).map((same) => {
+            // At one of several efforts: the one that's chosen, else a high one, which is what they're usually listed first with.
+            const now = mine?.agent === shown.id ? real(shown, mine.model) : undefined, m = same.find((m) => m === now) ?? same.find((m) => shown.about[m]?.effort === "high") ?? same[0]!;
+            const model = <Model key={m} a={shown} m={m} name={same.length > 1 ? shown.about[m]?.name.replace(/\s*\([^)]*\)$/, "") : undefined} on={m === now} tried={note(shown.id, m)} onSee={() => see([shown, m])} onPick={() => choose(shown.id, m)} />;
+            return same.length < 2 ? model : <div key={same[0]} className="same">{model}<div className="efforts" role="group" aria-label="How hard it thinks">{same.map((m) => <button type="button" key={m} className="b" aria-pressed={m === now} title={m} onPointerEnter={() => see([shown, m])} onFocus={() => see([shown, m])} onClick={() => choose(shown.id, m)}>{EFFORT[shown.about[m]?.effort ?? ""] ?? shortModel(m)}</button>)}</div></div>;
+          })}</div>)}
+        {asking && <p className="line small t3" style={{ padding: "6px 8px" }} role="status"><Ring size={13} />Asking {shown?.name} for its models</p>}
         {shown && !shown.ready && <div style={{ padding: 8 }}><p className="t2" style={{ marginBottom: 12, overflowWrap: "anywhere" }}>{shown.reason ?? `${shown.name} can’t be used right now.`}</p>
           {shown.id === "local" && !shown.fix ? <Button kind="solid" onClick={() => go({ kind: "agents" })}>Choose a model to download</Button>
             : shown.fix && <Button kind="solid" onClick={() => { onClose(); void fixIt(shown.id, shown.fix!); }}>{setup ? `${NEED[setup.need][1]}…` : shown.fix.command ? NEED[shown.fix.need][0] : "See how"}</Button>}</div>}
         {shown?.id === "local" && shown.ready && <Row icon="download" onClick={() => go({ kind: "agents" })}>Download another</Row>}
       </div>}</div>}
+    {scored && who && which && <p className="facts small"><span className="cut grow"><b>{who.about[which]?.name ?? shortModel(which)}</b>{price(who, which)}</span><span title="Price is what the maker charges. Intelligence is the Epoch Capabilities Index by Epoch AI, CC BY 4.0. Speed is how the maker describes the model.">Fuller is better<span className="wide">. Intelligence by Epoch AI</span></span></p>}
     {team.length > 1 && mine && <footer><span className="cut grow t3">{at ? "Works on the parts the lead hands out" : "Leads the team: splits the work and puts it together"}</span>
       {at > 0 && <Button onClick={() => { onTeam([mine, ...team.filter((_, i) => i !== at)]); back(); }}>Make lead</Button>}<Button onClick={() => { onTeam(team.filter((_, i) => i !== at)); onClose(); }}>Remove</Button></footer>}
   </section>;
@@ -108,7 +152,7 @@ export function Picker({ team, at, project, onTeam, onClose, onBack, auto = true
 export function Chip({ m, on, onClick }: { m: Member | undefined; on: boolean; onClick: () => void }) {
   const a = use((s) => s.machine?.agents.find((x) => x.id === m?.agent)), looking = use((s) => !s.machine);
   return <button type="button" data-chip className="b chip" aria-expanded={on} title="Change agent or model" onClick={onClick}>
-    {m ? m.agent === AUTO.agent ? <><Logo agent="auto" /><span>Auto</span></> : <><Logo agent={m.agent} /><span>{a?.name ?? m.agent}</span><span className="cut">{shortModel(m.model)}</span></> : <span>{looking ? "Looking for agents…" : "Choose an agent"}</span>}<Icon name="chevron-down" size={13} weight={1.8} /></button>;
+    {m ? m.agent === AUTO.agent ? <><Logo agent="auto" /><span>Auto</span></> : <><Logo agent={m.agent} /><span>{a?.name ?? m.agent}</span><span className="cut">{a?.about[m.model]?.name ?? shortModel(m.model)}</span></> : <span>{looking ? "Looking for agents…" : "Choose an agent"}</span>}<Icon name="chevron-down" size={13} weight={1.8} /></button>;
 }
 const checkName = (c: Check, vm: boolean) => c.cmd ? `${c.cmd} ${c.runIn === "vm" ? `in a ${vm ? "VM" : "container"}` : "here"}` : "No tests";
 function CheckForm({ value, onPick }: { value: Check; onPick: (c: Check) => void }) {

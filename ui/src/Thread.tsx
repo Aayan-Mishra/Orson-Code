@@ -4,7 +4,7 @@ import Markdown, { type Components } from "react-markdown";
 import gfm from "remark-gfm";
 import { call, openUrl } from "./api.ts";
 import { Beside } from "./Beside.tsx";
-import { Button, Face, Icon, Logo, Menu, NEED, Ring, Row, Stat, Tap, Turner, clock, count, plural, shortModel, span, useSlide, useTick } from "./bits.tsx";
+import { Button, Face, Icon, Logo, Menu, NEED, Ring, Row, Stat, Tap, Turner, clock, count, modelName, plural, span, useSlide, useTick } from "./bits.tsx";
 import { Box, saveCheck } from "./Box.tsx";
 import { attempt, AUTO, busy, drafts, fixIt, go, keep, lastTurn, loadEvents, loadStandings, openLink, say, set, saved, setPanel, stop, use, widen } from "./store.ts";
 import type { Access, Checkout, Event, Member, Part, Segment, Standing, Thread, Turn } from "./types.ts";
@@ -86,7 +86,7 @@ function PartLog({ t, segments, now }: { t: Thread; segments: Segment[]; now: nu
   return <div className="open in"><Bars list={segments} now={now} label={story(segments)} />{list.length ? <Log list={list} from={t.turns[0]?.startedAt ?? t.createdAt} /> : <p className="t3">Nothing yet.</p>}{live && <p className="t2 cut">{live.trim().split("\n").at(-1)}</p>}</div>;
 }
 function Parts({ turn }: { turn: Turn }) {
-  const threads = use((s) => s.threads), part = use((s) => s.panel.part);
+  const threads = use((s) => s.threads), part = use((s) => s.panel.part), agents = use((s) => s.machine?.agents);
   useTick(!turn.endedAt);
   const now = turn.endedAt ?? Date.now();
   const rows = turn.parts.map((p) => {
@@ -96,7 +96,7 @@ function Parts({ turn }: { turn: Turn }) {
   return <section className="parts card" aria-label="Who is doing what">{rows.map(({ p, t, segments, first, end }) => {
     const [word, live] = partWord(p, t), on = part === p.id;
     return <div key={p.id}><button type="button" className={`row ${on ? "on" : ""}`} aria-pressed={on} onClick={() => setPanel(on ? { part: null } : { part: p.id, tab: "changes" })}>
-      <Face big agent={t?.agent} /><span className="job"><b className="cut">{p.job}</b><span className={`cut small ${p.error ? "no" : "t3"}`} title={p.error ?? undefined}>{p.error ?? (t && <>{t.agentName}, {shortModel(t.model)}</>)}</span></span>
+      <Face big agent={t?.agent} /><span className="job"><b className="cut">{p.job}</b><span className={`cut small ${p.error ? "no" : "t3"}`} title={p.error ?? undefined}>{p.error ?? (t && <>{t.agentName}, {modelName(agents, t.agent, t.model)}</>)}</span></span>
       <span className="state"><span className={p.state === "failed" ? "no" : live ? "" : "t3"}>{word}</span>{first !== null && <span className="n t3">{span(end - first)}</span>}
         {live ? <Ring /> : <Icon name={p.state === "joined" ? "check" : p.state === "failed" ? "circle-x" : p.state === "stopped" ? "square" : "clock"} size={14} weight={p.state === "joined" ? 2.2 : 1.8} className={p.state === "joined" ? "ok" : p.state === "failed" ? "no" : "t3"} />}</span>
     </button>{on && t && <PartLog t={t} segments={segments} now={now} />}</div>;
@@ -169,9 +169,9 @@ const TurnView = memo(({ t, turn, before, events, live, last, onHand }: { t: Thr
       default: return <p key={e.id} className={`small sel ${e.ok === false ? "live" : "t3"}`} style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{e.title ? `${e.title}: ` : ""}{e.body}</p>;
     }
   };
-  const swapped = before && before.agent !== turn.agent;
+  const agents = use((s) => s.machine?.agents), swapped = before && before.agent !== turn.agent;
   const chose = turn.auto && !(turn.auto.why === "carries on" && before?.agent === turn.agent) ? `Auto: ${turn.auto.why}` : null;
-  const head = turn.auto ? chose : turn.agent === AUTO.agent ? running ? "is choosing an agent" : null : swapped ? `took over from ${before.agentName}` : isTeam || t.status === "planning" && last ? "leads this one" : before?.model === turn.model ? null : turn.model === "default" ? null : shortModel(turn.model);
+  const head = turn.auto ? chose : turn.agent === AUTO.agent ? running ? "is choosing an agent" : null : swapped ? `took over from ${before.agentName}` : isTeam || t.status === "planning" && last ? "leads this one" : before?.model === turn.model ? null : turn.model === "default" ? null : modelName(agents, turn.agent, turn.model);
   const body = <>
     <By agent={turn.agent} name={turn.agentName}>{head}</By>
     {!running && !(turn.outcome === "error" && !steps.length) && <How turn={turn} steps={steps} cmd={t.check.cmd} />}

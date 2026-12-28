@@ -3,7 +3,7 @@
 Every coding agent in one place. Orson Code is a desktop app for working on your projects with the
 coding agents you already have, alone or as a team.
 
-- **Your agents, your accounts.** Claude Code, Codex, Antigravity, Grok Build, Muse Code, Devin, OpenCode, and any other program that takes a request and changes files. Pick the agent and the model for every message.
+- **Your agents, your accounts.** Claude Code, Codex, Antigravity, Grok Build, Muse Code, Devin, OpenCode, Hermes Agent, and any other program that takes a request and changes files. Pick the agent and the model for every message. Each model comes with a line on what it’s good at and scores out of 5 for price, intelligence and speed.
 - **Or let Auto pick.** It looks at what you're asking for, who has done well at that in this project and who is signed in, and says why it chose. If that agent can't go on, another takes over. You can fix who gets what in Settings.
 - **Local models without the setup.** One click downloads a model that fits your computer. Orson has its own agent for them.
 - **Teams.** Give a job to several agents. The first one splits it up, they work at the same time, tell each other what they find, and you get one result.
@@ -28,7 +28,7 @@ The installer adds `orson`. Run it in any project:
 | `orson agents`, `orson setup claude` | Shows which agents are ready, and installs or signs in to one |
 | `orson threads`, `orson diff`, `orson apply`, `orson undo`, `orson stop` | Work on threads by the short name `orson threads` shows |
 
-`-a claude/opus` picks the agent, and `-a claude,codex` makes a team. `--look` only lets agents read. `orson --help` has the rest.
+`-a claude/opus` picks the agent and the model, `-a claude/opus-5.5` a certain version, and `-a claude,codex` makes a team. `--look` only lets agents read. `orson --help` has the rest.
 
 It works with the app open or closed. Agents go on when you leave, and a thread from one shows up in the other.
 
@@ -124,7 +124,7 @@ To work on the interface in a browser, run `ORSON_DATA=/some/folder cargo run -p
 |---|---|
 | **macOS 12 or newer, Apple silicon** | Everything. VMs need macOS 26 and Apple's `container` tool, or Docker. |
 | **Linux, x64 and ARM** | Everything but the browser next to a thread. Ubuntu 22.04, Debian 12, Fedora, Arch and newer. Needs `bubblewrap` for the sandbox, and Docker or Podman for containers. The installer sees to `bubblewrap`. |
-| **Windows 10 and 11, x64** | Everything but the browser next to a thread. The sandbox keeps agents from changing your files, but not from reading them, and agents working at the same time can change each other's copies. Git Bash doesn't start in it, so agents use PowerShell. Containers need Docker. |
+| **Windows 10 and 11, x64** | Everything but the browser next to a thread. The sandbox keeps agents from changing your files, but not from reading them, and agents working at the same time can change each other's copies. Git Bash doesn't start in it, so agents use PowerShell. Hermes Agent doesn't work in Orson there yet. Containers need Docker. |
 
 ## Licenses
 

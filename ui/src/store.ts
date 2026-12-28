@@ -99,7 +99,7 @@ export async function start() {
     set({
       loaded: true, projects, threads: by(s.threads), 
       // Looking for agents takes a few seconds, so start from what was there last time.
-      machine: s.machine ?? saved<Machine | null>("machine", null), settings: s.settings, room: s.room, setups: s.setups,
+      machine: s.machine ?? remembered(), settings: s.settings, room: s.room, setups: s.setups,
       project: state.project && projects[state.project] ? state.project : s.projects[0]?.id ?? null, welcome: !s.projects.length && !saved("welcomed", false),
     });
   } catch (e) { return set({ broken: (e as Error).message }); }
@@ -198,6 +198,8 @@ export function say(text: string, bad = false) {
   timer = window.setTimeout(() => set({ toast: null }), bad ? 12_000 : 3_500);
 }
 export const hush = () => set({ toast: null });
+/** The agents from last time, so there's something to show while Orson looks again. An older version may have saved less about them. */
+const remembered = () => { const m = saved<Machine | null>("machine", null); return m && { ...m, agents: m.agents.map((a) => ({ ...a, about: a.about ?? {} })) }; };
 /** Run something the user asked for. If it fails, tell them why. */
 export async function attempt<T>(f: () => Promise<T>): Promise<T | undefined> {
   try { return await f(); } catch (e) { say((e as Error).message, true); return undefined; }

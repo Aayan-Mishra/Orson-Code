@@ -6,7 +6,7 @@ import { AgentItem, Fixer, Looks, Models, Ready, computer } from "./Pages.tsx";
 import { change, editProject, go, keep, openProject, recolor, saved, set, setSide, use } from "./store.ts";
 import type { Access, Project } from "./types.ts";
 
-const STEPS = 5, CROWD = ["claude", "codex", "antigravity", "opencode", "grok", "muse", "devin", "local"];
+const STEPS = 5, CROWD = ["claude", "codex", "antigravity", "opencode", "grok", "muse", "devin", "hermes", "local"];
 const nth = (i: number) => ({ "--i": i }) as CSSProperties;
 const Mark = () => <svg className="draw" width="76" height="76" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.4 12A8.4 8.4 0 1 1 17.94 6.06" pathLength={1} stroke="currentColor" strokeWidth="2.7" strokeLinecap="round" /><circle cx="20.4" cy="12" r="2" /></svg>;
 

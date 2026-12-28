@@ -2422,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "orson-cli"
-version = "0.2.0"
+version = "0.2.5"
 dependencies = [
  "libc",
  "orson-engine",
@@ -2436,7 +2436,7 @@ dependencies = [
 
 [[package]]
 name = "orson-code"
-version = "0.2.0"
+version = "0.2.5"
 dependencies = [
  "objc2",
  "objc2-web-kit",
@@ -2453,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "orson-engine"
-version = "0.2.0"
+version = "0.2.5"
 dependencies = [
  "getrandom 0.4.4",
  "libc",

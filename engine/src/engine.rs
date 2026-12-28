@@ -9,6 +9,7 @@ use crate::acp;
 use crate::agents::{self, Agent, Ask, Item, Result_};
 use crate::git::{self, Res, Snap, Snapshots};
 use crate::local::MEMORY;
+use crate::models::{Offer, describe, without_provider};
 use crate::proc::{self, Cancel, Run, strip_ansi, tail};
 use crate::sandbox::{self, Bounds, Guard, Profile, SANDBOX, confine};
 use crate::store::Store;
@@ -16,7 +17,7 @@ use crate::sites::Sites;
 use crate::term::{End, Open, Terms, What};
 use crate::types::*;
 use crate::vm::{self, Broker, Slots, id as new_id};
-use crate::{local, os, setup, types};
+use crate::{hermes, local, os, setup, types};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,6 +25,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Add models an agent turned out to have.
+fn also(a: &mut AgentInfo, more: &[Offer]) {
+    let (ids, about) = describe(more, &a.name, false);
+    for id in ids { if !a.models.contains(&id) { a.models.push(id); } }
+    for (id, x) in about { a.about.entry(id).or_insert(x); }
+}
 
 /// Long jobs are fine as long as something is happening.
 const TURN_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
@@ -67,7 +75,9 @@ pub struct Engine {
     /// Held for as long as this runs, so that two Orsons can't share a data folder.
     _lock: std::fs::File,
     /// Models agents mentioned while working, for those that can't be asked.
-    offered: Mutex<HashMap<String, Vec<String>>>,
+    offered: Mutex<HashMap<String, Vec<Offer>>>,
+    /// Held while asking one for them.
+    asking: Mutex<()>,
     /// When an agent last couldn't go on, so Auto leaves it alone for a while.
     resting: Mutex<HashMap<String, std::time::Instant>>,
     sites: Sites,
@@ -83,6 +93,8 @@ pub enum Call {
     State {},
     /// `installed` says there may be new programs.
     Refresh { #[serde(default)] installed: bool },
+    /// Find out which models an agent has, if that takes a conversation with it.
+    Models { agent: String },
     ChangeSettings { settings: Settings },
     /// Do what an agent, `local` or `vm` needs, or the given thing. It runs in the terminal `setup:<tool>`.
     SetUp { tool: String, #[serde(default)] need: Option<Need>, cols: u16, rows: u16 },
@@ -172,7 +184,7 @@ impl Engine {
         Ok(Arc::new_cyclic(|me| Engine {
             me: me.clone(), data_dir, helper, push, store: Mutex::new(store), state: Mutex::new(state), running: Mutex::default(),
             lanes: Slots::new(settings.at_once.unwrap_or(suits).clamp(1, MOST_AT_ONCE)), suits, settings: Mutex::new(settings), setups: Mutex::default(), signed_out: Mutex::default(), watching: Mutex::default(),
-            teams: Mutex::default(), local: Slots::new(1), terms: Terms::default(), probing: Mutex::new(0), asked: AtomicU64::new(0), _lock: lock, offered: Mutex::default(), resting: Mutex::default(), sites: Sites::default(),
+            teams: Mutex::default(), local: Slots::new(1), terms: Terms::default(), probing: Mutex::new(0), asked: AtomicU64::new(0), _lock: lock, offered: Mutex::default(), asking: Mutex::default(), resting: Mutex::default(), sites: Sites::default(),
         }))
     }
     fn arc(&self) -> Arc<Engine> { self.me.upgrade().expect("the engine is running") }
@@ -203,6 +215,7 @@ impl Engine {
                 }))
             }
             // The user may have signed in somewhere else, so give those the benefit of the doubt.
+            Call::Models { agent } => { self.ask_models(&agent); out(()) }
             Call::Refresh { installed } => { self.signed_out.hold().clear(); let e = self.arc(); std::thread::spawn(move || { if installed { proc::find_path(); } e.refresh() }); out(()) }
             Call::ChangeSettings { settings } => out(self.change_settings(settings)?),
             Call::SetUp { tool, need, cols, rows } => out(self.set_up(&tool, need, cols, rows)?),
@@ -285,6 +298,8 @@ impl Engine {
             "local" => self.refresh_local(),
             id => {
                 let mut a = agents::probe_one(id, &self.data_dir)?;
+                // It was just set up, perhaps with other models.
+                if id == "hermes" { self.offered.hold().remove(id); }
                 self.add_known(&mut a);
                 self.edit_machine(|m| match m.agents.iter_mut().find(|x| x.id == a.id) { Some(x) => *x = a, None => m.agents.push(a) });
             }
@@ -293,7 +308,7 @@ impl Engine {
     }
     /// What an agent said while it worked, since it doesn't say when asked.
     fn add_known(&self, a: &mut AgentInfo) {
-        if a.ready && a.models == ["default"] && let Some(m) = self.offered.hold().get(&a.id) { a.models.extend(m.iter().cloned()); }
+        if a.ready && a.models == ["default"] && let Some(m) = self.offered.hold().get(&a.id) { also(a, m); }
         if a.ready && self.signed_out.hold().contains(&a.id) { self.sign_out(a); }
     }
     fn sign_out(&self, a: &mut AgentInfo) {
@@ -307,9 +322,19 @@ impl Engine {
             m.local = local;
         });
     }
-    fn learn_models(&self, agent: &str, models: &[String]) {
+    /// Hermes Agent only says in a conversation. That takes a few seconds, so it's asked when someone wants to choose.
+    fn ask_models(&self, agent: &str) {
+        let _one = self.asking.hold();
+        if agent != "hermes" || self.offered.hold().contains_key(agent) { return; }
+        if !self.state.hold().machine.as_ref().is_some_and(|m| m.agents.iter().any(|a| a.id == agent && a.ready)) { return; }
+        self.learn_models(agent, &hermes::models(&self.helper));
+    }
+    fn learn_models(&self, agent: &str, models: &[Offer]) {
+        let mut models = models.to_vec();
+        if agent == "hermes" { without_provider(&mut models); }
+        let models = &models[..];
         if models.is_empty() || self.offered.hold().insert(agent.into(), models.to_vec()).is_some_and(|old| old == models) { return; }
-        self.edit_machine(|m| if let Some(a) = m.agents.iter_mut().find(|a| a.id == agent && a.models == ["default"]) { a.models.extend(models.iter().cloned()); });
+        self.edit_machine(|m| if let Some(a) = m.agents.iter_mut().find(|a| a.id == agent && a.models == ["default"]) { also(a, models); });
     }
     /// Whether an agent turned out to be signed in, now that it had something to do.
     fn learn_signed_in(&self, agent: &Agent, yes: bool) {
@@ -951,7 +976,7 @@ impl Engine {
         let run = Run { env, unset, idle: Some(SILENCE), cancel: Some(cancel), ..Run::new(&argv, &b.worktree, TURN_TIMEOUT) };
         let (acp, sign_in) = (agent.speaks_acp(), agent.sign_in());
         let r = if acp {
-            let brief = acp::Brief { name: agent.name(), prompt, model: &m.model, session: session.as_deref(), cwd: &b.worktree, free: ask.free, sign_in: &sign_in };
+            let brief = acp::Brief { name: agent.name(), prompt, model: &m.model, lists_some: m.agent == "hermes", session: session.as_deref(), cwd: &b.worktree, free: ask.free, sign_in: &sign_in };
             proc::run(Run { talk: Some(&mut acp::Client::new(brief, &mut sink, &mut out)), ..run })
         } else {
             proc::run(Run { stdin: launch.stdin, on_line: Some(&mut |l: &str| agent.read(l, &mut sink, &mut out)), ..run })

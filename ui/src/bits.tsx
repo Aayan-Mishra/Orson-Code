@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { Need, Thread } from "./types.ts";
+import type { AgentInfo, Need, Thread } from "./types.ts";
 
 /** Lucide icons (ISC license) and the agents' own logos. */
 const load = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).map(([path, svg]) => {
@@ -119,7 +119,9 @@ export const span = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000
 export const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 export const ago = (t: number) => { const m = (Date.now() - t) / 60_000; return m < 1 ? "now" : m < 60 ? `${Math.floor(m)}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`; };
 export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-export const shortModel = (m: string) => m === "default" ? "Default" : m.slice(m.lastIndexOf("/") + 1);
+export const shortModel = (m: string) => /^[a-z]+$/.test(m) ? m[0]!.toUpperCase() + m.slice(1) : m.slice(m.lastIndexOf("/") + 1);
+/** What to call a model that did something. A short name like `opus` stays one: it may have been another version then. */
+export const modelName = (agents: AgentInfo[] | undefined, agent: string, model: string) => { const x = agents?.find((a) => a.id === agent)?.about[model]; return x && !x.is ? x.name : shortModel(model); };
 export const tilde = (path: string) => path.replace(/^\/(?:Users|home)\/[^/]+/, "~");
 export const NEED: Record<Need, [string, string]> = { install: ["Install", "Installing"], signIn: ["Sign in", "Signing in"], update: ["Update", "Updating"], start: ["Start", "Starting"] };
 export const added = (files: { added: number }[]) => files.reduce((n, f) => n + f.added, 0);

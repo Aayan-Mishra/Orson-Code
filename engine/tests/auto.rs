@@ -22,7 +22,7 @@ static COMPUTER: LazyLock<()> = LazyLock::new(|| {
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join("programs")).unwrap();
     let home = home.canonicalize().unwrap();
-    for name in ["claude", "codex", "opencode", "agy", "grok", "devin", "ollama", "docker", "podman", "container"] {
+    for name in ["claude", "codex", "opencode", "agy", "grok", "devin", "hermes", "ollama", "docker", "podman", "container"] {
         let f = home.join("programs").join(name);
         std::fs::write(&f, "#!/bin/sh\nexit 1\n").unwrap();
         std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755)).unwrap();

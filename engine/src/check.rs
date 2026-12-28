@@ -43,6 +43,7 @@ fn newest(id: &str, have: [u64; 3]) -> Option<String> {
         "devin" => from_registry("devin"),
         "muse" => from_registry("muse-code"),
         "antigravity" => from_registry("antigravity-acp"),
+        "hermes" => text(&local::get("https://api.github.com/repos/NousResearch/hermes-agent/releases/latest", 6)?["tag_name"]).map(|t| t.trim_start_matches('v').into()),
         _ => None,
     }
 }

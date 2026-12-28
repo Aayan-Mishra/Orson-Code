@@ -5,9 +5,11 @@ pub mod agents;
 pub mod check;
 pub mod engine;
 pub mod git;
+pub mod hermes;
 pub mod link;
 pub mod local;
 pub mod local_agent;
+pub mod models;
 pub mod os;
 pub mod proc;
 pub mod sandbox;
@@ -36,6 +38,7 @@ pub fn helper(args: &[String]) -> Option<i32> {
         Some("fence") => Some(os::fence::main(&args[1..])),
         #[cfg(windows)]
         Some("go") => Some(os::fence::go(&args[1..])),
+        Some("hermes") => Some(hermes::main(&args[1..])),
         Some("team") => Some(engine::team::client(&args[1..])),
         _ => None,
     }

@@ -108,9 +108,9 @@ impl Item {
     pub fn under(mut self, title: &'static str) -> Item { self.under = Some(title); self }
 }
 
-pub struct Menu { pub what: What, title: String, pub items: Vec<Item>, pub at: usize, pub find: String, pub picked: Vec<Value> }
+pub struct Menu { pub what: What, title: String, pub items: Vec<Item>, pub at: usize, pub find: String, pub picked: Vec<Value>, /** What the columns are, if there are any. */ pub heads: Line }
 impl Menu {
-    pub fn new(what: What, title: &str, items: Vec<Item>) -> Menu { Menu { what, title: title.into(), items, at: 0, find: String::new(), picked: vec![] } }
+    pub fn new(what: What, title: &str, items: Vec<Item>) -> Menu { Menu { what, title: title.into(), items, at: 0, find: String::new(), picked: vec![], heads: vec![] } }
     /// Whether it takes over the keys, instead of following what's typed below it.
     pub fn modal(&self) -> bool { !matches!(self.what, What::Command | What::File) }
     fn hits(&self, sought: &str) -> Vec<&Item> {
@@ -155,7 +155,7 @@ impl Menu {
                 caret = Some((0, width_of(&t) + width(&self.find)));
                 t.push(if self.find.is_empty() { Span("type to search".into(), DIM) } else { Span(self.find.clone(), PLAIN) });
             }
-            out.extend([t, vec![]]);
+            out.extend([t, cut(&self.heads, cols)]);
         }
         let at = self.at.min(l.len().max(1) - 1);
         let from = (at + 1).saturating_sub(rows - rows.min(2) / 2).min(l.len().saturating_sub(rows));

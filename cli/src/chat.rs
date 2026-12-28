@@ -183,7 +183,7 @@ impl Chat {
         let Some(x) = t.turns.iter().find(|x| x.n == turn) else { return };
         if self.named == turn || x.agent == AUTO { return; }
         let mut l = line!["  ", BOLD &x.agent_name];
-        let model = short(&x.model);
+        let model = self.b.model(&Member { agent: x.agent.clone(), model: x.model.clone() }, true);
         if !model.is_empty() { l.push(Span(format!(" {model}"), DIM)); }
         if let Some(a) = &x.auto { l.push(Span(format!("{}Auto: {}", if model.is_empty() { " " } else { " · " }, a.why), DIM)); }
         else if !t.team.is_empty() && t.turns.last().is_some_and(|l| l.n == turn) { l.push(Span(format!(" leads, with {}", t.team.iter().map(|m| self.b.name(&m.agent)).collect::<Vec<_>>().join(" and ")), DIM)); }
@@ -303,7 +303,7 @@ impl Chat {
     }
     fn placeholder(&self) -> &'static str { if self.busy() { "Queue a follow-up" } else if self.id.is_some() { "Reply" } else { "Describe a change, a bug or a question" } }
     fn status(&self, cols: usize) -> Line {
-        let who = self.b.name(&self.who[0].agent) + &match short(&self.who[0].model) { "" => String::new(), m => format!(" {m}") } + &if self.who.len() > 1 { format!(" + {}", self.who.len() - 1) } else { String::new() };
+        let who = self.b.name(&self.who[0].agent) + &match self.b.model(&self.who[0], false) { m if m.is_empty() => m, m => format!(" {m}") } + &if self.who.len() > 1 { format!(" + {}", self.who.len() - 1) } else { String::new() };
         let cmd = self.thread().map(|t| t.check.cmd.clone()).or(self.check.clone()).unwrap_or(self.p.check_cmd.clone());
         let vm = match self.thread() { Some(t) => t.check.run_in == RunIn::Vm, None => self.p.check_in.map_or(self.b.machine.as_ref().is_some_and(|m| m.vm.ready), |r| r == RunIn::Vm) };
         let test = if self.access == Access::Read { String::new() } else if cmd.is_empty() { " · No tests".into() } else { format!(" · {}{}", cut_to(&cmd, 32), if vm { " in a VM" } else { "" }) };
@@ -549,24 +549,40 @@ impl Chat {
         }
         true
     }
+    /// The agents and their models. Intelligence is the Epoch Capabilities Index by Epoch AI, CC BY 4.0.
     fn agents(&mut self) {
         // It fills in once they're found. Waiting to open would let the next keys go into a message.
         let Some(m) = &self.b.machine else { self.menu = Some(Menu::new(What::Agent, "Who works on it?", vec![])); return };
+        // It only says in a conversation which models it has. They turn up in the list a few seconds later.
+        if m.agents.iter().any(|a| a.id == "hermes" && a.ready && a.models.len() < 2) {
+            let link = self.b.link.clone();
+            std::thread::spawn(move || link.call("models", json!({ "agent": "hermes" })));
+        }
         let result = |a: &str, m: &str| self.standings.iter().find(|s| s.agent == a && s.model == m && s.checked > 0).map_or(String::new(), |s| format!("{} of {} passed first try", s.first_try, s.checked));
-        // In a narrow window the names matter more than how each one did.
-        let small = self.most() < 80;
-        let room = m.agents.iter().filter(|a| a.ready).flat_map(|a| &a.models).map(|x| width(x)).max().unwrap_or(0).clamp(16, self.most().saturating_sub(if small { 20 } else { 46 }).max(16));
+        let ready = || m.agents.iter().filter(|a| a.ready);
+        let name = |a: &AgentInfo, model: &str| a.about.get(model).map_or(model, |x| &x.name).to_string();
+        // In a narrow window the names matter most, then the scores.
+        let (scores, notes) = (self.most() >= 72, self.most() >= 88);
+        let room = ready().flat_map(|a| a.models.iter().map(|x| width(&name(a, x)))).max().unwrap_or(0).clamp(16, 28);
         let mut l = vec![Item::new("auto", line![pad("Auto", 14), DIM "Orson picks one for each message, by who did well at that kind of task"], json!(auto())).alone()];
-        for a in m.agents.iter().filter(|a| a.ready) { for model in &a.models {
-            l.push(Item::new(&format!("{}/{model}", a.id), line![pad(&a.name, 14), pad(if model == "default" { "Default" } else { model }, room), " ", DIM if small { String::new() } else { result(&a.id, model) }], json!(Member { agent: a.id.clone(), model: model.clone() })).also(&a.name));
-        } }
+        // Earlier versions come after everything that's current.
+        for older in [false, true] { for a in ready() { for model in a.models.iter().filter(|x| a.about.get(*x).is_some_and(|x| x.older) == older) {
+            let x = a.about.get(model).cloned().unwrap_or_default();
+            let mut show = line![pad(&a.name, 14), pad(&name(a, model), room), "  "];
+            if scores { for (score, wide) in [(x.price, 7), (x.smart, 14), (x.fast, 7)] { show.extend(meter(score, wide)); } }
+            if notes { let r = result(&a.id, model); show.push(Span(if r.is_empty() { x.note.clone() } else { r }, DIM)); }
+            let item = Item::new(&format!("{}/{model}", a.id), show, json!(Member { agent: a.id.clone(), model: model.clone() })).also(&a.name).also(&x.name);
+            l.push(if older { item.under("Earlier versions") } else { item });
+        } } }
         for a in m.agents.iter().filter(|a| !a.ready) {
             let why = match a.fix.as_ref().map(|f| f.need) { Some(Need::Install) => "Install it", Some(Need::SignIn) => "Sign in", Some(Need::Update) => "Update it", Some(Need::Start) => "Start it", None => a.reason.as_deref().unwrap_or("Not ready") };
             l.push(Item::new(&a.id, line![DIM pad(&a.name, 14), DIM why], a.fix.as_ref().map_or(Value::Null, |f| json!(f))).also(&a.name).alone().under("Not ready"));
         }
         let mut menu = Menu::new(What::Agent, "Who works on it?", l);
+        if scores { menu.heads = line![" ".repeat(4 + 14 + room + 2), DIM "Price  Intelligence  Speed", DIM if notes { "    more is better" } else { "" }]; }
         // Start on the one that's chosen.
-        let now = json!(self.who[0]);
+        let now = &self.who[0];
+        let now = json!(Member { agent: now.agent.clone(), model: m.agents.iter().find(|a| a.id == now.agent).map_or(now.model.as_str(), |a| a.real(&now.model)).into() });
         menu.at = menu.items.iter().position(|i| i.value == now).unwrap_or(0);
         self.menu = Some(menu);
     }

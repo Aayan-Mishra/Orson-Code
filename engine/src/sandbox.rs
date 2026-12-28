@@ -23,6 +23,8 @@ use std::sync::LazyLock;
 pub struct Profile {
     /// Where it keeps sessions and its login.
     pub state: Vec<String>,
+    /// Single files it rewrites, in folders that are otherwise closed to it.
+    pub files: Vec<String>,
     /// Starts of environment variable names it may see even if they hold secrets.
     pub keys: Vec<String>,
     /// Whether it reads its login with the `security` command.
@@ -230,6 +232,7 @@ fn seatbelt(b: &Bounds) -> String {
     rule("deny file-write*", by_name.collect::<Vec<_>>().join(" "));
     let (scripts, on_the_way) = scripts_in(b);
     rule("deny file-write*", paths("literal", scripts.iter().chain(&on_the_way).chain(&state)));
+    rule("allow file-write*", paths("literal", under(&b.profile.files)));
     rule("deny file-write*", paths("subpath", program_dirs(b)));
 
     rule("deny file-write*", paths("subpath", [&b.project, &b.common_dir, &b.data_dir]));
@@ -279,7 +282,16 @@ fn bubblewrap(b: &Bounds) -> Vec<String> {
     let in_sight = std::fs::read_dir(&h).into_iter().flatten().flatten().filter(|e| { let n = e.file_name(); let n = n.to_string_lossy(); !n.starts_with('.') && !TOOLS.contains(&n.as_ref()) && !e.path().is_symlink() }).map(|e| e.path());
     for p in in_sight.chain(personal()).chain(other_projects(b)).filter(|p| p.exists() && !h.starts_with(p)) { add(&hide(&p).iter().map(String::as_str).collect::<Vec<_>>()); }
     for p in tools(b).iter().chain(&b.reads) { add(&["--ro-bind-try", &s(p), &s(p)]); }
-    for p in under(&b.profile.state) { add(&["--bind-try", &s(&p), &s(&p)]); }
+    // A file is saved by putting a new one in its place, and here that only works if there can be one beside it.
+    // So its folder is made again in memory, with everything that's in it still closed.
+    let files = under(&b.profile.files);
+    let mut around: Vec<&Path> = files.iter().filter_map(|p| p.parent()).filter(|d| **d != h && d.is_dir()).collect();
+    around.sort(); around.dedup();
+    for d in around {
+        add(&["--tmpfs", &s(d)]);
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() { let p = s(&e.path()); add(&["--ro-bind-try", &p, &p]); }
+    }
+    for p in under(&b.profile.state).iter().chain(&files) { add(&["--bind-try", &s(p), &s(p)]); }
     let (scripts, on_the_way) = scripts_in(b);
     // Binding a folder to itself is enough to keep it from being moved.
     for p in on_the_way.iter().rev() { add(&["--bind-try", &s(p), &s(p)]); }
@@ -323,7 +335,7 @@ const LIMITS: &str = "On Windows, agents can read all your files. They can only 
 #[cfg(windows)]
 fn fence(b: &Bounds) -> os::fence::Fence {
     let (scripts, _) = scripts_in(b);
-    let open = under(&b.profile.state).into_iter().chain([b.tmp.clone(), b.data_dir.join("cache")]);
+    let open = under(&b.profile.state).into_iter().chain(under(&b.profile.files)).chain([b.tmp.clone(), b.data_dir.join("cache")]);
     let work = b.can_write.then(|| [b.common_dir.join("objects"), b.worktree.clone()]).into_iter().flatten().chain(b.git_dir.clone());
     let closed = scripts.into_iter().chain(protected_in(b)).chain([b.worktree.join(".git"), b.common_dir.clone()]).chain(b.git_dir.iter().flat_map(|g| ["commondir", "gitdir", "config.worktree"].map(|f| g.join(f))));
     os::fence::Fence { open: open.collect(), work: work.collect(), closed: closed.collect(), looking: !b.can_write }

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { call, mac, openLicenses } from "./api.ts";
-import { Button, Face, Field, Icon, Logo, Menu, NEED, Option, Row, Segs, Setting, Switch, Tap, bytes, shortModel, span, tilde, useLight } from "./bits.tsx";
+import { Button, Face, Field, Icon, Logo, Menu, NEED, Option, Row, Segs, Setting, Switch, Tap, bytes, modelName, shortModel, span, tilde, useLight } from "./bits.tsx";
 import { ACCESS, Box, Chip, Picker, ProjectMenu, TASKS, usePicks } from "./Box.tsx";
 import { attempt, change, defaultTeam, editProject, fixIt, get, go, keep, loadStandings, openProject, recolor, removeProject, saved, set, use } from "./store.ts";
 import type { Access, AgentInfo, Check, Checkout, Fix, Look, Machine, Member, Place, Project, Task, Thread } from "./types.ts";
@@ -48,7 +48,7 @@ export function NewThread() {
 
 // ---- Agents
 
-const BUILT_IN = new Set(["claude", "codex", "antigravity", "grok", "muse", "devin", "opencode", "local"]);
+const BUILT_IN = new Set(["claude", "codex", "antigravity", "grok", "muse", "devin", "opencode", "hermes", "local"]);
 /** The button that gets a tool ready, or shows how that's going. */
 export function Fixer({ tool, fix, quiet }: { tool: string; fix: Fix; quiet?: boolean }) {
   const setup = use((s) => s.setups.find((x) => x.tool === tool));
@@ -100,7 +100,7 @@ export function Agents() {
 
 export function ProjectPage({ p }: { p: Project }) {
   const limits = use((s) => s.machine?.sandbox.limits);
-  const rows = use((s) => s.standings[p.id]), vm = use((s) => s.machine?.vm), threads = use((s) => s.threads);
+  const rows = use((s) => s.standings[p.id]), vm = use((s) => s.machine?.vm), threads = use((s) => s.threads), agents = use((s) => s.machine?.agents);
   const [git, setGit] = useState<Checkout | null>(null);
   useEffect(() => { void loadStandings(p.id); setGit(null); call<Checkout>("checkout", { project: p.id }).then(setGit, () => {}); }, [p.id]);
   const edit = (x: Partial<Project>) => void editProject(p.id, x);
@@ -109,7 +109,7 @@ export function ProjectPage({ p }: { p: Project }) {
   return <Page><div className="line" style={{ gap: 12 }}><h1 className="big cut grow">{p.name}</h1><Button kind="solid" icon="git-merge" onClick={() => go({ kind: "tree", id: p.id })}>Git tree</Button></div><p className="t3 sel">{tilde(p.path)}{git && `, on ${git.branch}`}</p>
     <section className="block"><header><h2>How agents do here</h2></header>
       {best.length ? <><div className="table card" role="table" aria-label="How agents do in this project"><div role="row"><span role="columnheader" className="grow">Agent and model</span><span role="columnheader" className="num">First try</span><span role="columnheader" className="num wide">In the end</span><span role="columnheader" className="num wide">Usual time</span></div>
-        {best.map((r) => <div role="row" key={`${r.agent} ${r.model}`}><span role="cell" className="line grow" style={{ gap: 10 }}><Logo agent={r.agent} size={16} /><span style={{ whiteSpace: "nowrap" }}>{r.agentName}</span><span className="cut t3">{shortModel(r.model)}</span></span><span role="cell" className="num">{r.firstTry} <span className="t3">of {r.checked}</span></span><span role="cell" className="num wide">{r.passed} <span className="t3">of {r.checked}</span></span><span role="cell" className="num wide t3">{r.medianMs === null ? "" : span(r.medianMs)}</span></div>)}</div>
+        {best.map((r) => <div role="row" key={`${r.agent} ${r.model}`}><span role="cell" className="line grow" style={{ gap: 10 }}><Logo agent={r.agent} size={16} /><span style={{ whiteSpace: "nowrap" }}>{r.agentName}</span><span className="cut t3">{modelName(agents, r.agent, r.model)}</span></span><span role="cell" className="num">{r.firstTry} <span className="t3">of {r.checked}</span></span><span role="cell" className="num wide">{r.passed} <span className="t3">of {r.checked}</span></span><span role="cell" className="num wide t3">{r.medianMs === null ? "" : span(r.medianMs)}</span></div>)}</div>
         <p className="small t3" style={{ margin: "10px 2px 0" }}>Counts messages where an agent worked alone and your tests ran.</p></> : <p className="t3" style={{ margin: "4px 2px 0" }}>{p.checkCmd ? "Shows up once an agent has changed something and your tests ran." : "Add a test command below to see which agents get it right."}</p>}</section>
     <Block title="Tests"><Setting title="Command" hint="Runs after every change. Failures go back to the agent."><Field label="Test command" placeholder="None" value={p.checkCmd} onSave={(checkCmd) => edit({ checkCmd })} /></Setting>
       <Setting title="Where" hint={`A ${place} is a clean Linux machine that’s deleted afterwards.${vm && !vm.ready ? ` ${vm.reason}.` : ""}`}><Segs label="Where tests run" value={p.checkIn ?? (vm?.ready ? "vm" : "host")} options={[["vm", `Linux ${place}`, !vm?.ready], ["host", `This ${computer}`]]} onPick={(checkIn) => edit({ checkIn })} /></Setting>

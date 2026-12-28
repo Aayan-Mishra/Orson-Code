@@ -107,7 +107,8 @@ impl Engine {
             let (alike, here) = (kind_of(&x.prompt, x.access) == task, t.project_id == project);
             let days = (now() - x.started_at).max(0) as f64 / 86_400_000.0;
             let weight = tells * if alike { 1.0 } else { 0.35 } * if here { 1.0 } else { 0.5 } * 0.5f64.powf(days / FADE_DAYS);
-            let r = records.entry(Member { agent: x.agent.clone(), model: x.model.clone() }).or_default();
+            let model = ready.iter().find(|a| a.id == x.agent).map_or(x.model.as_str(), |a| a.real(&x.model)).to_string();
+            let r = records.entry(Member { agent: x.agent.clone(), model }).or_default();
             r.good += value * weight;
             r.weight += weight;
             if let Some(passed) = x.passed.filter(|_| here && !x.undone) {
@@ -121,7 +122,7 @@ impl Engine {
 
         let mut choices: Vec<Choice> = vec![];
         for a in &open {
-            let usual = latest.get(a.id.as_str()).map(|l| l.1).filter(|m| a.models.iter().any(|x| x == m)).or(a.models.first().map(String::as_str)).unwrap_or("default");
+            let usual = latest.get(a.id.as_str()).map(|l| a.real(l.1)).filter(|m| a.models.iter().any(|x| x == m)).or(a.models.first().map(String::as_str)).unwrap_or("default");
             let mut models: Vec<&str> = records.keys().filter(|m| m.agent == a.id && a.models.contains(&m.model)).map(|m| m.model.as_str()).collect();
             models.sort();
             if !models.contains(&usual) { models.insert(0, usual); }

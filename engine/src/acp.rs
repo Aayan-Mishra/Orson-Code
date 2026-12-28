@@ -6,6 +6,7 @@
 //! so the sandbox does that, and requests get answered without bothering the user.
 
 use crate::agents::{Item, Result_, clip, show};
+use crate::models::Offer;
 use crate::proc::{Outbox, Talk, head};
 use crate::types::Kind;
 use serde_json::{Value, json};
@@ -17,8 +18,11 @@ const PATIENCE: Duration = Duration::from_secs(120);
 
 pub struct Brief<'a> {
     pub name: &'a str,
+    /// Without one, this only finds out what models there are.
     pub prompt: &'a str,
     pub model: &'a str,
+    /// It may know more models than it lists.
+    pub lists_some: bool,
     pub session: Option<&'a str>,
     pub cwd: &'a Path,
     /// Say yes to everything. If not, only to reading, and to edits in this folder.
@@ -57,13 +61,14 @@ fn reason(e: &Value) -> String {
 /// Whether an error means the user has to sign in, in the words agents use for it.
 pub fn signed_out(error: &str) -> bool {
     let text = error.to_lowercase();
-    ["authentication required", "not authenticated", "not logged in", "not signed in", "please log in", "please sign in", "unauthenticated"].iter().any(|s| text.contains(s))
+    ["authentication required", "not authenticated", "not logged in", "not signed in", "please log in", "please sign in", "unauthenticated", "not connected to any ai provider"].iter().any(|s| text.contains(s))
 }
 /// One way of picking a model: the option to set, or None for how it was done before
-/// the protocol had options, then the current choice, then every (id, name).
-struct Picker { option: Option<String>, current: String, all: Vec<(String, String)> }
+/// the protocol had options, then the current choice, then every (id, name, description).
+struct Picker { option: Option<String>, current: String, all: Vec<(String, String, String)> }
+impl Picker { fn offers(&self) -> Vec<Offer> { self.all.iter().map(|(id, name, note)| Offer::named(id, name, note)).collect() } }
 fn pickers(r: &Value) -> Vec<Picker> {
-    let pair = |v: &Value, id: &str| Some((v[id].as_str()?.to_string(), v["name"].as_str().unwrap_or_default().to_string()));
+    let pair = |v: &Value, id: &str| Some((v[id].as_str()?.to_string(), v["name"].as_str().unwrap_or_default().to_string(), v["description"].as_str().unwrap_or_default().to_string()));
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let new = r["configOptions"].as_array().into_iter().flatten().find(|o| o["category"] == "model" || o["id"] == "model").map(|o| {
         let all = o["options"].as_array().into_iter().flatten().flat_map(|v| match v["options"].as_array() { Some(group) => group.iter().collect(), None => vec![v] });
@@ -98,10 +103,11 @@ impl<'a> Client<'a> {
     }
     fn choose(&mut self, to: &Outbox, opened: &Value) -> bool {
         let pickers = pickers(opened);
-        self.out.models = pickers.first().map(|p| p.all.iter().map(|m| m.0.clone()).collect()).unwrap_or_default();
+        self.out.models = pickers.first().map(Picker::offers).unwrap_or_default();
+        if self.brief.prompt.is_empty() { self.stage = Stage::Over; return true; }
         let want = self.brief.model;
         if want.is_empty() || want == "default" || pickers.iter().any(|p| p.current == want) { self.prompt(to); return false; }
-        let same: [fn(&(String, String), &str) -> bool; 2] = [|m, w| m.0 == w, |m, w| m.0.eq_ignore_ascii_case(w) || m.1.eq_ignore_ascii_case(w)];
+        let same: [fn(&(String, String, String), &str) -> bool; 2] = [|m, w| m.0 == w, |m, w| m.0.eq_ignore_ascii_case(w) || m.1.eq_ignore_ascii_case(w)];
         let found = same.iter().find_map(|same| pickers.iter().find_map(|p| Some((p.option.clone(), p.all.iter().find(|m| same(m, want))?.0.clone()))));
         let sure = Stage::Choosing { sure: true };
         match found {
@@ -109,6 +115,7 @@ impl<'a> Client<'a> {
             Some((None, id)) => self.request(to, sure, "session/set_model", json!({ "sessionId": self.session, "modelId": id })),
             // Some leave the list out when resuming. They may still know the usual option.
             None if pickers.is_empty() => self.request(to, Stage::Choosing { sure: false }, "session/set_config_option", json!({ "sessionId": self.session, "configId": "model", "value": want })),
+            None if self.brief.lists_some && let Some(option) = pickers.iter().find_map(|p| p.option.clone()) => self.request(to, sure, "session/set_config_option", json!({ "sessionId": self.session, "configId": option, "value": want })),
             None => return self.fail(format!("{} doesn't offer the model {want}", self.brief.name)),
         }
         false
@@ -122,6 +129,8 @@ impl<'a> Client<'a> {
         if m["id"] != self.asked { return false; }
         let (e, r) = (&m["error"], &m["result"]);
         if !e.is_null() && self.cancelled { self.flush(); self.stage = Stage::Over; return true; }
+        // Hermes says it in its answer, and then that something went wrong.
+        if !e.is_null() && signed_out(&self.text) && self.text.contains("AI provider") { self.text.clear(); return self.fail(format!("Not signed in. {}", self.brief.sign_in)); }
         if !e.is_null() && (e["code"] == -32000 || signed_out(&reason(e))) { return self.fail(format!("Not signed in. {}", self.brief.sign_in)); }
         match self.stage {
             _ if self.stage == (Stage::Choosing { sure: false }) && !e.is_null() => {
@@ -130,7 +139,12 @@ impl<'a> Client<'a> {
                 false
             }
             Stage::Reopening if !e.is_null() => { self.out.lost = true; self.fail(reason(e)) }
-            _ if !e.is_null() => { let why = reason(e); self.fail(why) }
+            _ if !e.is_null() => {
+                let why = reason(e);
+                // A name out of its code says nothing to anyone. It has usually explained itself by then.
+                let why = if why.contains(' ') || why.is_empty() { why } else { format!("{} couldn't finish this ({})", self.brief.name, why.replace('_', " ")) };
+                self.fail(why)
+            }
             Stage::Greeting => match r["protocolVersion"].as_u64() {
                 Some(1) => { self.open(to, &r["agentCapabilities"]); self.stage == Stage::Over }
                 v => self.fail(format!("{} speaks version {} of the Agent Client Protocol, and Orson speaks version 1", self.brief.name, v.map_or("an unknown".into(), |v| v.to_string()))),
@@ -188,7 +202,7 @@ impl<'a> Client<'a> {
     fn update(&mut self, p: &Value) {
         let u = &p["update"];
         // Some only know their models a moment after opening.
-        if u["sessionUpdate"] == "config_option_update" && let Some(p) = pickers(u).first() { self.out.models = p.all.iter().map(|m| m.0.clone()).collect(); }
+        if u["sessionUpdate"] == "config_option_update" && let Some(p) = pickers(u).first() { self.out.models = p.offers(); }
         // Loading a session repeats it, and nobody wants to read that twice.
         if self.stage != Stage::Working || (p["sessionId"].is_string() && p["sessionId"] != *self.session) { return; }
         match u["sessionUpdate"].as_str().unwrap_or_default() {

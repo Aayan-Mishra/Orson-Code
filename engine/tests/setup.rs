@@ -32,7 +32,7 @@ const PROGRAMS: &[(&str, &str)] = &[
         'system status') [ -e "$HOME/vms-on" ];;
         'system start --enable-kernel-install') touch "$HOME/vms-on";;
     esac"#),
-    ("opencode", "exit 1"), ("agy", "exit 1"), ("grok", "exit 1"), ("muse", "exit 1"), ("docker", "exit 1"), ("podman", "exit 1"), ("ollama", "exit 1"),
+    ("opencode", "exit 1"), ("hermes", r#"exec "$HOME/.hermes/gone/hermes" "$@""#), ("agy", "exit 1"), ("grok", "exit 1"), ("muse", "exit 1"), ("docker", "exit 1"), ("podman", "exit 1"), ("ollama", "exit 1"),
 ];
 /// Its home folder. Every test starts here. It isn't in the temporary folder, which Linux's sandbox hides.
 static COMPUTER: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -112,6 +112,9 @@ fn installing_only_counts_once_the_program_is_there() {
     a.engine.refresh();
     let d = agent(&a, "devin");
     assert_eq!((&d["reason"], &d["fix"]["command"]), (&json!("Not installed"), &json!("curl -fsSL https://cli.devin.ai/install.sh | bash")));
+    // All that's left of this one is a script that used to start it.
+    let h = agent(&a, "hermes");
+    assert_eq!((&h["reason"], &h["fix"]["need"]), (&json!("Not installed"), &json!("install")));
     set_up(&a, "devin", None).unwrap();
     let error = ended(&a, "devin").expect("a failed download isn't a success");
     assert!(error.contains("Could not resolve host"), "{error:?}");

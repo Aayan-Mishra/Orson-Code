@@ -198,6 +198,12 @@ pub fn span(ms: i64) -> String {
 }
 pub fn ago(ms: i64) -> String { let m = ms.max(0) / 60_000; if m < 1 { "now".into() } else if m < 60 { format!("{m}m") } else if m < 1440 { format!("{}h", m / 60) } else { format!("{}d", m / 1440) } }
 pub fn plural(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { "" } else { "s" }) }
+/// A score out of 5, or a dash if there's none.
+pub fn meter(score: Option<u8>, to: usize) -> Line {
+    let n = score.unwrap_or(0).min(5) as usize;
+    let left = to - 5;
+    match score { None => vec![Span(pad("-", to), DIM)], Some(_) => vec![Span("■".repeat(n), PLAIN), Span(format!("{}{}", "·".repeat(5 - n), " ".repeat(left)), DIM)] }
+}
 /// The part of a model's name that tells it apart.
 pub fn short(model: &str) -> &str { if model == "default" { "" } else { model.rsplit('/').next().unwrap_or(model) } }
 

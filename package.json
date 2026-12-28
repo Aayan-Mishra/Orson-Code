@@ -1,6 +1,6 @@
 {
   "name": "orson-code",
-  "version": "0.2.0",
+  "version": "0.2.5",
   "private": true,
   "type": "module",
   "description": "Every coding agent in one place",

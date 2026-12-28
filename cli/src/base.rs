@@ -71,9 +71,15 @@ impl Base {
         let Some(m) = &self.machine else { return Ok(Member { agent: a, model: model.into() }) };
         let hit = m.agents.iter().find(|x| x.id == a || x.name.to_lowercase() == a).or_else(|| m.agents.iter().find(|x| !a.is_empty() && x.name.to_lowercase().starts_with(&a)))
             .ok_or_else(|| format!("Orson doesn't know an agent called {a}. There's {}.", m.agents.iter().map(|x| x.id.as_str()).collect::<Vec<_>>().join(", ")))?;
-        // Names are long, so the end of one is enough.
-        let model = hit.models.iter().find(|x| *x == model || short(x) == model).map_or(model, |x| x.as_str());
+        // Ids are long, so the end of one is enough, and so is a name like Opus 5.6, written opus-5.6.
+        let known = |x: &str| hit.about.get(x).is_some_and(|a| dashed(&a.name) == dashed(model));
+        let model = hit.models.iter().find(|x| *x == model || short(x) == model).or_else(|| hit.models.iter().find(|x| known(x))).map_or(model, |x| x.as_str());
         Ok(Member { agent: hit.id.clone(), model: model.into() })
+    }
+    /// What to call a model, or nothing if it's the default. A short name like `opus` stays one for what's `past`: it may have been another version then.
+    pub fn model(&self, m: &Member, past: bool) -> String {
+        if m.model == "default" { return String::new(); }
+        self.machine.iter().flat_map(|x| &x.agents).find(|a| a.id == m.agent).and_then(|a| a.about.get(&m.model)).filter(|x| !past || x.is.is_none()).map_or_else(|| short(&m.model).into(), |x| x.name.clone())
     }
     pub fn name(&self, agent: &str) -> String {
         if agent == AUTO { return "Auto".into(); }
@@ -130,6 +136,8 @@ pub fn answer(events: &[Event]) -> String {
     let from = events[..end].iter().rposition(|e| e.kind != Kind::Text).map_or(0, |i| i + 1);
     events[from..=end].iter().map(|e| e.body.trim()).collect::<Vec<_>>().join("\n\n")
 }
+
+fn dashed(name: &str) -> String { name.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '.').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-") }
 
 #[cfg(test)]
 mod tests {

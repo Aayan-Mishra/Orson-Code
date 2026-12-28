@@ -31,7 +31,9 @@ export type Need = "install" | "signIn" | "update" | "start";
 export interface Fix { need: Need; command: string | null; page: string | null }
 /** Being set up in the terminal `term`, or what went wrong with it. */
 export interface Setup { tool: string; need: Need; term: string; running: boolean; error: string | null }
-export interface AgentInfo { id: string; name: string; ready: boolean; reason: string | null; version: string | null; models: string[]; fix: Fix | null }
+export interface AgentInfo { id: string; name: string; ready: boolean; reason: string | null; version: string | null; models: string[]; about: Record<string, About>; fix: Fix | null }
+/** Scores are out of 5, more is better, and there's none without a figure to go by. `cost` is in dollars for a million tokens in and out. */
+export interface About { name: string; note: string; price: number | null; smart: number | null; fast: number | null; cost: [number, number] | null; older: boolean; /** How hard it thinks, for agents that list a model once for each. */ effort: string | null; /** For a short name like `opus`: which of the listed models it is now. */ is: string | null }
 export type Look = "graphite" | "midnight" | "pine" | "ember" | "dusk" | "contrast";
 export interface Settings { theme: "system" | "dark" | "light"; look: Look; wrap: boolean; agent: Member | null; auto: Partial<Record<Task, Member>>; access: Access; atOnce: number | null; tellDone: boolean; tellStuck: boolean }
 export interface Room { suits: number; most: number }

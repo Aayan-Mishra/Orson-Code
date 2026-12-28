@@ -32,6 +32,12 @@ fn look(b: &mut Base, rx: &Receiver<News>) -> Res<Machine> {
     b.machine.clone().ok_or_else(|| "Looking for agents failed".into())
 }
 
+/// The version alone. Some programs say their name with it, before or after.
+fn number(said: &str) -> &str {
+    let mut words = said.split_whitespace().map(|w| w.trim_start_matches('v'));
+    words.find(|w| w.starts_with(|c: char| c.is_ascii_digit())).unwrap_or(said)
+}
+
 pub fn agents() -> Res<i32> {
     let (mut b, _tx, rx) = open()?;
     let m = look(&mut b, &rx)?;
@@ -39,7 +45,7 @@ pub fn agents() -> Res<i32> {
     let mut l: Vec<Line> = m.agents.iter().map(|a| {
         let does = a.fix.as_ref().map(|f| line![format!("orson setup {}", a.id), DIM if f.command.is_none() { "  by hand" } else { "" }]);
         match a.fix.as_ref().map(|f| f.need) {
-            _ if a.ready => row(&a.name, Span("ready".into(), PLAIN), line![if a.id == "local" { a.models.iter().filter(|m| *m != "default").cloned().collect::<Vec<_>>().join(", ") } else { a.version.as_deref().and_then(|v| v.split_whitespace().last()).unwrap_or_default().trim_start_matches('v').to_string() }]),
+            _ if a.ready => row(&a.name, Span("ready".into(), PLAIN), line![if a.id == "local" { a.models.iter().filter(|m| *m != "default").cloned().collect::<Vec<_>>().join(", ") } else { a.version.as_deref().map(number).unwrap_or_default().to_string() }]),
             Some(Need::Install) => row(&a.name, Span("missing".into(), DIM), does.unwrap_or_default()),
             Some(n) => row(&a.name, Span(match n { Need::SignIn => "sign in", Need::Update => "update", _ => "start" }.into(), AMBER), does.unwrap_or_default()),
             None => row(&a.name, Span("not ready".into(), AMBER), line![DIM a.reason.clone().unwrap_or_default()]),
@@ -184,4 +190,12 @@ pub fn print(w: &Wishes, text: Option<String>, resume: Option<Option<String>>) -
     let files = new.iter().map(|x| x.files.len()).max().unwrap_or(0);
     if files > 0 && t.place != Place::Here { eprintln!("{} changed in a copy. To put them in your folder: orson apply {}", plural(files, "file"), brief(&b, &id)); }
     Ok(if last.outcome == Some(Outcome::Done) && last.passed != Some(false) { 0 } else { 1 })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn versions_come_without_the_name() {
+        for (said, version) in [("2.1.358 (Claude Code)", "2.1.358"), ("codex-cli 0.180.0", "0.180.0"), ("v1.6.4", "1.6.4"), ("nightly", "nightly")] { assert_eq!(super::number(said), version); }
+    }
 }

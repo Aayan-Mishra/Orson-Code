@@ -242,7 +242,15 @@ pub struct Event {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentInfo { pub id: String, pub name: String, pub ready: bool, pub reason: Option<String>, pub version: Option<String>, pub models: Vec<String>, /** What would make it work. */ pub fix: Option<Fix> }
+pub struct AgentInfo { pub id: String, pub name: String, pub ready: bool, pub reason: Option<String>, pub version: Option<String>, pub models: Vec<String>, /** What to say about each of them. */ #[serde(default)] pub about: BTreeMap<String, About>, /** What would make it work. */ pub fix: Option<Fix> }
+/// A model, for someone choosing one. The scores are out of 5 and more is better. Without a figure to go by there's none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct About { pub name: String, pub note: String, /** Cheaper scores higher. */ pub price: Option<u8>, pub smart: Option<u8>, pub fast: Option<u8>, /** In dollars for a million tokens in and out. */ pub cost: Option<[f64; 2]>, /** There's a newer version of it. */ pub older: bool, /** How hard it thinks, for agents that list a model once for each. */ pub effort: Option<String>, /** For a short name like `opus`: which of the listed models it is now. */ pub is: Option<String> }
+impl AgentInfo {
+    /// The listed model behind a name.
+    pub fn real<'a>(&'a self, model: &'a str) -> &'a str { self.about.get(model).and_then(|a| a.is.as_deref()).unwrap_or(model) }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

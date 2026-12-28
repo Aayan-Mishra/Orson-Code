@@ -1,6 +1,9 @@
 Orson Code includes the libraries below. Thank you to everyone who made them.
 Agent names and logos are trademarks of their owners. Orson Code isn't affiliated with or endorsed by them.
 
+The intelligence scores of models are based on the Epoch Capabilities Index by Epoch AI, https://epoch.ai/benchmarks/eci,
+used under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/. Orson turns the index into a score out of 5.
+
 @lobehub/icons-static-svg (agent logos)  MIT  https://github.com/lobehub/lobe-icons
 @tauri-apps/api 2.13.0  Apache-2.0 OR MIT  git+https://github.com/tauri-apps/tauri.git
 @tauri-apps/plugin-dialog 2.9.0  MIT OR Apache-2.0  https://github.com/tauri-apps/plugins-workspace

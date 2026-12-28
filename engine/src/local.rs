@@ -28,6 +28,8 @@ const CATALOG: [(&str, &str); 9] = [
     ("flint-1.1:40b-a2b", "Coding agent model. Quick for its size."),
     ("qwen4:35b-a3b", "Newest Qwen. Needs a lot of memory."),
 ];
+/// What Orson says about a model it suggests.
+pub fn note(id: &str) -> &'static str { CATALOG.iter().find(|c| id.ends_with(&format!("/{}", c.0)) || id == c.0).map_or("", |c| c.1) }
 fn ollama_url() -> String { std::env::var("ORSON_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()) }
 
 pub static MEMORY: LazyLock<u64> = LazyLock::new(os::memory);

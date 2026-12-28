@@ -16,7 +16,7 @@ use crate::sites::Sites;
 use crate::term::{End, Open, Terms, What};
 use crate::types::*;
 use crate::vm::{self, Broker, Slots, id as new_id};
-use crate::{local, setup, types};
+use crate::{local, os, setup, types};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -131,19 +131,15 @@ impl Engine {
     pub fn start(data_dir: PathBuf, helper: PathBuf, push: PushFn) -> Res<Arc<Engine>> {
         let e = |e: std::io::Error| format!("Couldn't set up {}: {e}", data_dir.display());
         for d in ["worktrees", "tmp", "index", "bin", "cache", "setup"] { std::fs::create_dir_all(data_dir.join(d)).map_err(e)?; }
-        let data_dir = data_dir.canonicalize().map_err(e)?;
+        let data_dir = os::real(&data_dir).map_err(e)?;
         // Conversations and code are in here, and other people may use this computer.
-        std::fs::set_permissions(&data_dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).map_err(e)?;
+        os::private(&data_dir).map_err(e)?;
         let lock = std::fs::File::create(data_dir.join("lock")).map_err(e)?;
         // One that is just closing gets a moment.
         if !(0..20).any(|_| lock.try_lock().is_ok() || { std::thread::sleep(Duration::from_millis(50)); false }) { return Err("Orson Code is already open".into()); }
         proc::sweep();
         let _ = std::fs::remove_dir_all(data_dir.join("vm"));
-        for tool in ["vm", "team"] {
-            let script = data_dir.join(format!("bin/orson-{tool}"));
-            std::fs::write(&script, format!("#!/bin/sh\nexec '{}' {tool} \"$@\"\n", helper.to_string_lossy().replace('\'', "'\\''"))).map_err(e)?;
-            std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(e)?;
-        }
+        for tool in ["vm", "team"] { os::write_command(&data_dir.join("bin"), &format!("orson-{tool}"), &helper, tool).map_err(e)?; }
 
         let store = Store::open(&data_dir)?;
         let mut state = State::default();
@@ -413,7 +409,10 @@ impl Engine {
         if cmd.is_empty() { return Err("Orson doesn't know how to start this project. You can say how in its settings.".into()); }
         let confined = t.access != Access::Full;
         if confined && !SANDBOX.ready { return Err(SANDBOX.reason.clone().unwrap_or("Orson has no way to confine this here.".into())); }
-        let (argv, mut env, unset) = self.confined(vec!["/bin/sh".into(), "-c".into(), cmd], &b, confined);
+        let (argv, mut env, unset) = self.confined(os::shell(&cmd), &b, confined);
+        // A terminal on Windows can't pass on a line for cmd the way it's written.
+        #[cfg(windows)]
+        let argv = if confined { argv } else { [vec![self.helper.to_string_lossy().into(), "go".into()], argv].concat() };
         // It gets looked at in Orson, so it shouldn't open a browser of its own.
         env.extend([("BROWSER", "none"), ("ORSON_PROJECT", &b.project.to_string_lossy())].map(|(k, v)| (k.to_string(), v.to_string())));
         self.terms.open(Open { id: &format!("{id}:site"), cwd: &b.worktree, what: What::Exactly { argv, env, unset }, cols, rows }, self.push.clone(), |_| {})
@@ -457,7 +456,7 @@ impl Engine {
             if !init { return Err("not-git".into()); }
             git::start_repo(path)?;
         }
-        let path = git::root(path)?.canonicalize().map_err(|e| e.to_string())?;
+        let path = os::real(&git::root(path)?).map_err(|e| e.to_string())?;
         if git::head(&path).is_err() {
             if !init { return Err("not-git".into()); }
             git::start_repo(&path)?;
@@ -472,7 +471,7 @@ impl Engine {
         let old = self.project(&new.id)?;
         let mut reads = vec![];
         for r in new.reads.iter().map(|r| r.trim()).filter(|r| !r.is_empty()) {
-            let full = match r.strip_prefix('~') { Some(rest) if rest.is_empty() || rest.starts_with('/') => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(rest.trim_start_matches('/')), _ => PathBuf::from(r) };
+            let full = os::expand(r);
             if !full.is_absolute() || !full.is_dir() { return Err(format!("There's no folder at {r}. Write out the whole path, like ~/Projects/shared.")); }
             reads.push(r.to_string());
         }
@@ -519,10 +518,9 @@ impl Engine {
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let common_dir = git::common_dir(&path)?;
         let separate = place == Place::Worktree;
-        let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
         Ok(Bounds {
             others: self.state.hold().projects.values().filter(|p| p.id != project.id).map(|p| PathBuf::from(&p.path)).collect(),
-            reads: project.reads.iter().map(|r| r.strip_prefix('~').map_or(PathBuf::from(r), |rest| home.join(rest.trim_start_matches('/')))).collect(),
+            reads: project.reads.iter().map(|r| os::expand(r)).collect(),
             git_dir: separate.then(|| common_dir.join("worktrees").join(key)),
             worktree: if separate { self.data_dir.join("worktrees").join(key) } else { path.clone() },
             project: path, common_dir, tmp, data_dir: self.data_dir.clone(), can_write,
@@ -697,18 +695,17 @@ impl Engine {
         Ok(r)
     }
     fn shell(&self, cmd: &str, b: &Bounds, confined: bool, cancel: &Cancel) -> proc::Output {
-        let argv = vec!["/bin/sh".to_string(), "-c".into(), cmd.into()];
-        let (argv, mut env, unset) = self.confined(argv, b, confined && SANDBOX.ready);
+        let (argv, mut env, unset) = self.confined(os::shell(cmd), b, confined && SANDBOX.ready);
         // So a setup command can fetch what git leaves out, like cp "$ORSON_PROJECT/.env" .
         env.extend([("CI", "1"), ("FORCE_COLOR", "0"), ("ORSON_PROJECT", &b.project.to_string_lossy())].map(|(k, v)| (k.to_string(), v.to_string())));
         proc::run(Run { env, unset, cancel: Some(cancel), ..Run::new(&argv, &b.worktree, CHECK_TIMEOUT) })
     }
     /// The command, and what to add to and drop from its environment.
     fn confined(&self, argv: Vec<String>, b: &Bounds, yes: bool) -> (Vec<String>, Vec<(String, String)>, Vec<String>) {
-        let tmp = ("TMPDIR".to_string(), b.tmp.to_string_lossy().into_owned());
-        if !yes { return (argv, vec![tmp], vec![]); }
+        let tmp: Vec<_> = if cfg!(windows) { &["TEMP", "TMP"][..] } else { &["TMPDIR"] }.iter().map(|k| (k.to_string(), b.tmp.to_string_lossy().into_owned())).collect();
+        if !yes { return (argv, tmp, vec![]); }
         let names = std::env::vars_os().filter_map(|(k, _)| k.into_string().ok());
-        (confine(argv, b), [sandbox::cache_env(&self.data_dir), sandbox::npm_settings(&self.data_dir).into_iter().collect(), vec![tmp]].concat(), sandbox::hidden_env(&b.profile, names))
+        (confine(argv, b), [sandbox::cache_env(&self.data_dir), sandbox::npm_settings(&self.data_dir).into_iter().collect(), tmp].concat(), sandbox::hidden_env(&b.profile, names))
     }
     fn prepare(&self, p: &Project, b: &Bounds, base: &str, cancel: &Cancel) -> Res<()> {
         // A first try that was stopped halfway leaves a folder behind.
@@ -934,8 +931,8 @@ impl Engine {
             let (e, thread, socket) = (self.arc(), id.to_string(), b.tmp.join("team.sock"));
             open("ORSON_TEAM_SOCKET", Broker::listen(socket.clone(), move |conn| { let _ = e.answer(&thread, conn); }).map_err(|e| format!("This agent can't write to the others: {e}")), socket);
         }
-        if !brokers.is_empty() { env.push(("PATH".into(), format!("{}:{}", self.data_dir.join("bin").display(), proc::path().to_string_lossy()))); }
-        let guard = (confined && cfg!(target_os = "linux")).then(|| Guard::new(b));
+        if !brokers.is_empty() { env.push(("PATH".into(), std::env::join_paths([self.data_dir.join("bin")].into_iter().chain(std::env::split_paths(&proc::path()))).unwrap_or_default().to_string_lossy().into())); }
+        let guard = (confined && !cfg!(target_os = "macos")).then(|| Guard::new(b));
         let mut out = Result_::default();
         let (mut quiet, mut words) = (true, vec![]);
         let mut sink = |i: Item| match i {

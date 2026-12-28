@@ -1,4 +1,5 @@
 //! Needs a running VM tool. Without one there is nothing to test, and these say so.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;

@@ -1,26 +1,22 @@
 //! Starting programs, and making sure they stop.
 
 use crate::Hold;
+use crate::os::{self, Group};
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// Process groups we started and have to take down with us.
-static GROUPS: LazyLock<Mutex<HashSet<i32>>> = LazyLock::new(Default::default);
+static GROUPS: LazyLock<Mutex<HashSet<Group>>> = LazyLock::new(Default::default);
 
-pub(crate) fn signal(group: i32, sig: i32) {
-    // SAFETY: kill has no memory effects. A negative id addresses the group.
-    unsafe { libc::kill(-group, sig) };
-}
 pub fn kill_all() {
-    for g in GROUPS.hold().drain() { signal(g, libc::SIGKILL); }
+    for g in GROUPS.hold().drain() { g.kill(); }
 }
 
 type Hook = Box<dyn FnOnce() + Send>;
@@ -99,21 +95,18 @@ pub fn head(s: &str, max: usize) -> &str {
 
 pub fn run(mut o: Run) -> Output {
     if o.cancel.is_some_and(Cancel::cancelled) { return Output::default(); }
-    let mut cmd = Command::new(&o.argv[0]);
-    cmd.args(&o.argv[1..]).current_dir(o.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut cmd = os::command(o.argv);
+    cmd.current_dir(o.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for k in HIDDEN_ENV.iter().copied().chain(o.unset.iter().map(String::as_str)) { cmd.env_remove(k); }
     cmd.env("PATH", path()).envs(o.env.iter().map(|(k, v)| (k, v)));
     let mark = new_mark();
     cmd.env(MARK, &mark);
-    // Its own session, so stopping it also stops everything it started. It also
-    // leaves nothing to ask for a password on, if Orson runs from a terminal.
-    // SAFETY: setsid is safe to call between fork and exec.
-    unsafe { cmd.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
+    Group::prepare(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => return Output { text: e.to_string(), stderr: e.to_string(), missing: e.kind() == std::io::ErrorKind::NotFound, ..Default::default() },
     };
-    let group = child.id() as i32;
+    let group = Group::of(&child);
     GROUPS.hold().insert(group);
 
     let (tx, rx) = mpsc::channel::<(bool, String)>();
@@ -179,15 +172,16 @@ pub fn run(mut o: Run) -> Output {
         let overdue = match done { Some(t) => t.elapsed() > Duration::from_secs(2), None => asked_to_stop.is_some_and(|t| t.elapsed() >= patience) };
         if stopping.is_none() && exited.is_none() && (overdue || (done.is_none() && (timed_out || stalled))) {
             (out.timed_out, out.stalled) = (timed_out && done.is_none(), stalled && done.is_none());
-            signal(group, libc::SIGTERM);
+            group.ask();
             stopping = Some(Instant::now());
         }
-        if stopping.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) && exited.is_none() { signal(group, libc::SIGKILL); }
+        if stopping.is_some_and(|t| t.elapsed() > Duration::from_secs(2)) && exited.is_none() { group.kill(); }
     }
     // Dev servers and watchers would otherwise outlive the agent.
-    signal(group, libc::SIGKILL);
-    GROUPS.hold().remove(&group);
-    strays::kill(Some(group), |m| m.strip_prefix(&mark).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
+    group.kill();
+    #[cfg(unix)]
+    strays::kill(Some(group.session()), |m| m.strip_prefix(&mark).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')));
+    if GROUPS.hold().remove(&group) { group.done(); }
     if out.timed_out || out.stalled { out.code = None; }
     out
 }
@@ -201,13 +195,10 @@ fn new_mark() -> String {
     std::env::var(MARK).map_or(own.clone(), |outer| format!("{outer}/{own}"))
 }
 
-/// Programs that left their process group, as background services do.
+/// Programs that left their process group, as background services do. On Windows they can't.
+#[cfg(unix)]
 mod strays {
     use super::MARK;
-    pub fn alive(pid: i32) -> bool {
-        // SAFETY: signal 0 only asks whether it exists.
-        unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
-    }
     #[cfg(target_os = "linux")]
     fn all() -> Vec<i32> { std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect() }
     #[cfg(target_os = "linux")]
@@ -249,9 +240,11 @@ mod strays {
         }
     }
 }
-/// Stop agents that a crashed Orson left running.
-pub fn sweep() { strays::kill(None, |m| m.split('-').next().and_then(|p| p.parse().ok()).is_some_and(|p| !strays::alive(p))); }
-pub fn alive(pid: i32) -> bool { strays::alive(pid) }
+/// Stop agents that a crashed Orson left running. On Windows they went with it.
+pub fn sweep() {
+    #[cfg(unix)]
+    strays::kill(None, |m| m.split('-').next().and_then(|p| p.parse().ok()).is_some_and(|p| !os::alive(p)));
+}
 
 /// Where to start things that aren't about a project. Some agents take settings from the folder
 /// they start in, so it can't be one that a confined agent could have put something in.
@@ -283,10 +276,8 @@ pub fn strip_ansi(s: &str) -> String {
 
 /// Where a program is, if it's anywhere.
 pub fn which(program: &str) -> Option<std::path::PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let runs = |p: &std::path::PathBuf| p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0);
-    if program.contains('/') { return Some(program.into()).filter(runs); }
-    std::env::split_paths(&path()).map(|d| d.join(program)).find(runs)
+    if Path::new(program).components().count() > 1 { return os::program(program.into()); }
+    std::env::split_paths(&path()).map(|d| d.join(program)).find_map(os::program)
 }
 
 /// Where to look for programs. Kept here because the environment itself can't safely
@@ -296,9 +287,9 @@ pub fn path() -> OsString { PATH.hold().clone() }
 /// Look again after something was installed. Installers add their folder to the settings of
 /// the user's shell, but not every shell's, so the usual folders are added either way.
 pub fn find_path() {
-    let shell = shell_env().into_iter().find(|(k, _)| k == "PATH").map(|(_, v)| v).unwrap_or_default();
-    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
-    let usual = [".local/bin", ".opencode/bin", ".grok/bin"].map(|d| home.join(d)).into_iter().chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from)).filter(|d| d.is_absolute() && d.is_dir());
+    let shell = users_path();
+    let usual: &[&str] = if cfg!(windows) { &[".local/bin", ".opencode/bin", ".grok/bin", "AppData/Roaming/npm", "AppData/Local/Programs/Ollama"] } else { &[".local/bin", ".opencode/bin", ".grok/bin", "/opt/homebrew/bin", "/usr/local/bin"] };
+    let usual = usual.iter().map(|d| os::home().join(d)).filter(|d| d.is_absolute() && d.is_dir());
     let mut path = PATH.hold();
     *path = joined([shell.as_ref(), path.as_os_str()], usual);
 }
@@ -308,6 +299,16 @@ fn joined<'a>(paths: impl IntoIterator<Item = &'a OsStr>, more: impl IntoIterato
     for d in paths.into_iter().flat_map(std::env::split_paths).chain(more) { if !d.as_os_str().is_empty() && !all.contains(&d) { all.push(d); } }
     std::env::join_paths(all).unwrap_or_default()
 }
+/// What it is for a program that starts now.
+#[cfg(unix)]
+fn users_path() -> String { shell_env().into_iter().find(|(k, _)| k == "PATH").map(|(_, v)| v).unwrap_or_default() }
+#[cfg(windows)]
+fn users_path() -> String {
+    let both = "[Environment]::GetEnvironmentVariable('Path', 'User') + ';' + [Environment]::GetEnvironmentVariable('Path', 'Machine')";
+    let argv = os::makers_shell(both);
+    quick(&argv.iter().map(String::as_str).collect::<Vec<_>>(), 15).text.lines().last().unwrap_or_default().trim().to_string()
+}
+#[cfg(unix)]
 fn shell_env() -> Vec<(String, String)> {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
     let out = quick(&[&shell, "-ilc", "printf '\\n__ENV__\\n'; env"], 8);
@@ -317,6 +318,10 @@ fn shell_env() -> Vec<(String, String)> {
 
 /// Apps opened from the Dock get almost no environment: no PATH to find agents
 /// with, and none of the keys some of them sign in with. The user's shell has both.
+/// On Windows everything gets the same environment.
+#[cfg(windows)]
+pub fn load_shell_env() {}
+#[cfg(unix)]
 pub fn load_shell_env() {
     for (k, v) in shell_env() {
         let (k, v) = (k.as_str(), v.as_str());
@@ -330,7 +335,7 @@ pub fn load_shell_env() {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     #[test]

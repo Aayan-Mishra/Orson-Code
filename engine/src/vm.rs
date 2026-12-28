@@ -3,13 +3,13 @@
 use crate::Hold;
 use crate::git::{self, Res};
 use crate::local::MEMORY;
+use crate::os::{self, UnixListener, UnixStream};
 use crate::proc::{self, Cancel, Output, Run, quick};
 use crate::setup;
 use crate::types::{Need, VmInfo};
 use serde_json::{Value, json};
 use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex};
@@ -78,7 +78,7 @@ fn sweep(bin: &str) {
     let all = if bin == "container" { quick(&[bin, "list", "--all", "--quiet"], 15) } else { quick(&[bin, "ps", "--all", "--filter", "name=orson-", "--format", "{{.Names}}"], 15) };
     for name in all.text.split_whitespace() {
         let owner = name.strip_prefix("orson-").and_then(|r| r.split_once('-')).and_then(|r| r.0.parse().ok());
-        if owner.is_some_and(|pid| !proc::alive(pid)) { quick(&[bin, "rm", "--force", name], 30); }
+        if owner.is_some_and(|pid| !os::alive(pid)) { quick(&[bin, "rm", "--force", name], 30); }
     }
 }
 
@@ -90,8 +90,7 @@ fn boot(data_dir: &Path, source: &Path, image: &str, cmd: &str, cancel: &Cancel,
     let (name, cache) = (format!("orson-{}-{}", std::process::id(), id()), data_dir.join("vm-cache"));
     if let Err(e) = std::fs::create_dir_all(&cache) { return failed(&e.to_string()); }
     // Docker on Linux writes as root, which would leave files here nobody else can delete.
-    // SAFETY: these only read the current user's ids.
-    let own = if LINUX && bin == "docker" { format!("trap 'chown -R {}:{} /work /cache' EXIT\n", unsafe { libc::getuid() }, unsafe { libc::getgid() }) } else { String::new() };
+    let own = if LINUX && bin == "docker" { let (user, group) = os::ids(); format!("trap 'chown -R {user}:{group} /work /cache' EXIT\n") } else { String::new() };
     let mut argv: Vec<String> = vec![bin.into(), "run".into(), "--rm".into(), "--name".into(), name.clone(), "--memory".into(), format!("{}M", vm_memory_mb()), "--cpus".into(), "2".into()];
     if bin == "container" { argv.extend(["--progress".into(), "none".into()]); }
     argv.extend(["--volume".into(), format!("{}:/work", source.display()), "--volume".into(), format!("{}:/cache", cache.display()), "--workdir".into(), "/work".into()]);
@@ -194,6 +193,8 @@ fn serve(conn: UnixStream, data_dir: &Path, worktree: &Path, image: &str, thread
 /// What runs when an agent calls `orson-vm '<command>'`.
 pub fn client(args: &[String]) -> i32 {
     let cmd = args.join(" ");
+    // cmd passes on single quotes, which mean nothing to it, instead of taking them off.
+    let cmd = cmd.strip_prefix('\'').and_then(|c| c.strip_suffix('\'')).filter(|_| cfg!(windows)).map_or(cmd.clone(), String::from);
     if cmd.trim().is_empty() || cmd == "--help" || cmd == "-h" {
         println!("Usage: orson-vm '<command>'\nRuns the command in a new Linux machine with a copy of this folder at /work, then deletes it.\nNothing it does reaches this computer. Nothing is kept between calls, so chain steps with &&.");
         return if cmd.is_empty() { 2 } else { 0 };

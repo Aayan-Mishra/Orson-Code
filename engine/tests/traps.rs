@@ -1,4 +1,5 @@
 //! Projects and agents that try to get Orson's own Git to run something for them.
+#![cfg(unix)]
 
 mod common;
 use common::*;

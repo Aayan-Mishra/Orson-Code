@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64) }
-pub fn tilde(p: &str) -> String { match std::env::var("HOME") { Ok(h) if h.len() > 1 && p.starts_with(&h) => format!("~{}", &p[h.len()..]), _ => p.into() } }
+pub fn tilde(p: &str) -> String { { let h = orson::os::home(); let h = h.to_string_lossy(); if h.len() > 1 && p.starts_with(&*h) { format!("~{}", &p[h.len()..]) } else { p.into() } } }
 pub const AUTO: &str = "auto";
 pub fn auto() -> Member { Member { agent: AUTO.into(), model: "default".into() } }
 pub fn access(a: Access) -> &'static str { match a { Access::Read => "Look only", Access::Write => "Can edit", Access::Full => "Full access" } }
@@ -48,7 +48,7 @@ impl Base {
     }
     /// The project this folder is in, if Orson knows it.
     pub fn here(&self) -> Option<Project> {
-        let root = git::root(&std::env::current_dir().ok()?).ok()?.canonicalize().ok()?;
+        let root = orson::os::real(&git::root(&std::env::current_dir().ok()?).ok()?).ok()?;
         self.projects.iter().find(|p| std::path::Path::new(&p.path) == root).cloned()
     }
     /// A project's threads, latest first. Parts of a team's work belong to the team's thread.

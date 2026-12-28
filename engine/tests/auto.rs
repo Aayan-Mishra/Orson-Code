@@ -1,4 +1,5 @@
 //! Auto: Orson choosing who does what. No real agent is within reach here, so none can be chosen.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;

@@ -1,4 +1,5 @@
 //! The real program, in a project of its own, with shell scripts for agents.
+#![cfg(unix)]
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::io::{Read, Write};

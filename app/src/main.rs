@@ -128,6 +128,13 @@ fn open_window(app: &AppHandle, theme: Theme, look: Look) -> tauri::Result<()> {
     Ok(())
 }
 
+/// What the engine starts for work of its own. This program can do it all, except that on Windows
+/// one with a window can't be talked to from a terminal. The `orson` command next to it can.
+fn helper() -> std::io::Result<std::path::PathBuf> {
+    let me = std::env::current_exe()?;
+    Ok(Some(me.with_file_name("orson.exe")).filter(|p| cfg!(windows) && p.is_file()).unwrap_or(me))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = orson::helper(&args) { std::process::exit(code); }
@@ -154,7 +161,7 @@ fn main() {
             }
             let guests = link::Guests::default();
             let (push, too) = (push_to(handle.clone()), guests.clone());
-            let started = std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| Engine::start(data.clone(), me, Arc::new(move |p| { too.tell(&p); push(p); })));
+            let started = helper().map_err(|e| e.to_string()).and_then(|me| Engine::start(data.clone(), me, Arc::new(move |p| { too.tell(&p); push(p); })));
             let engine = match started {
                 Ok(e) => e,
                 Err(why) => { app.dialog().message(why).title("Orson Code can't open").kind(MessageDialogKind::Error).blocking_show(); std::process::exit(1); }

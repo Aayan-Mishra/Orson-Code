@@ -1,4 +1,5 @@
 //! The app and the `orson` command share one engine through a socket.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::link::{self, Guests, Link, News};

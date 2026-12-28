@@ -1,4 +1,5 @@
 //! Looking at what a thread makes: starting it, finding it, and stopping it again.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;

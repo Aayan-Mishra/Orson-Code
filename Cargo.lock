@@ -2431,6 +2431,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unicode-width",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2461,7 +2462,9 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "uds_windows",
  "ureq",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

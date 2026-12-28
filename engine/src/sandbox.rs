@@ -13,6 +13,7 @@
 //!   Agents use `orson-vm`, which asks Orson to start the VM instead.
 //! - Local sockets are closed, which covers ssh-agent, tmux and the like.
 
+use crate::os;
 use crate::types::SandboxInfo;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -47,13 +48,13 @@ pub struct Bounds {
     pub others: Vec<PathBuf>,
     /// Folders the user lets this project's agents read as well.
     pub reads: Vec<PathBuf>,
-    /// Programs this is about to run, wherever the user keeps them.
+    /// Programs this is about to run, wherever the user keeps them. Orson's own comes first.
     pub programs: Vec<PathBuf>,
 }
 
-fn home() -> PathBuf { let h = PathBuf::from(std::env::var("HOME").unwrap_or("/".into())); h.canonicalize().unwrap_or(h) }
+fn home() -> PathBuf { let h = os::home(); if h.as_os_str().is_empty() { "/".into() } else { os::real_or(&h) } }
 /// Where these really are. People keep links to a dotfiles folder in here.
-fn under<S: AsRef<str>>(names: &[S]) -> Vec<PathBuf> { let h = home(); names.iter().map(|n| { let p = h.join(n.as_ref()); p.canonicalize().unwrap_or(p) }).collect() }
+fn under<S: AsRef<str>>(names: &[S]) -> Vec<PathBuf> { let h = home(); names.iter().map(|n| { os::real_or(&h.join(n.as_ref())) }).collect() }
 
 /// Names that mean settings, instructions or programs, in any agent's folder.
 const PROTECTED: &[&str] = &[
@@ -62,6 +63,7 @@ const PROTECTED: &[&str] = &[
     "config", "config.toml", "config.json", "config.jsonc", "config.yaml", "settings.json", "settings.local.json", "managed_config.toml", "requirements.toml", "sandbox.toml", "keybindings.json", "lsp.json", "mcp.json", "mcp_config.json", "trustedFolders.json",
     "CLAUDE.md", "AGENTS.md", "AGENTS.override.md", "GEMINI.md",
 ];
+#[cfg(unix)]
 const SECRETS: &[&str] = &[
     // Keys and logins
     ".ssh", ".aws", ".azure", ".gnupg", ".netrc", ".git-credentials", ".config/git/credentials", ".password-store", ".Xauthority", ".local/share/keyrings", ".config/op", ".config/age", ".config/sops",
@@ -82,12 +84,15 @@ const SECRETS: &[&str] = &[
     "Library/Safari", "Library/Cookies", "Library/Messages", "Library/Mail", "Library/WebKit", "Library/HTTPStorages", "Library/Containers", "Library/Group Containers",
 ];
 /// Logins, but not to an agent that asks the keychain for its own.
+#[cfg(unix)]
 const KEYCHAIN: &str = "Library/Keychains";
 
 /// What's in plain sight in the home folder is the user's own: documents, photos, other projects.
 /// Programs keep their things in hidden folders and in these.
+#[cfg(unix)]
 const TOOLS: &[&str] = &["Library", "Applications", "Public", "go", "snap"];
 /// These are private to the last file, even with programs in them.
+#[cfg(unix)]
 const PERSONAL: &[&str] = &["Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Videos", "Library/Mobile Documents", "Library/CloudStorage"];
 
 /// Package managers, pointed at a cache of Orson's own. Programs in the user's
@@ -129,7 +134,6 @@ fn protected_in(b: &Bounds) -> Vec<PathBuf> {
 /// other running copies of the agent may use them. Also the folders on the way to
 /// them, since moving one aside and putting another in its place comes to the same.
 fn scripts_in(b: &Bounds) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    use std::os::unix::fs::PermissionsExt;
     let (mut files, mut dirs) = (vec![], vec![]);
     fn walk(dir: &Path, depth: u32, files: &mut Vec<PathBuf>, dirs: &mut Vec<PathBuf>) -> bool {
         let mut any = false;
@@ -137,7 +141,7 @@ fn scripts_in(b: &Bounds) -> (Vec<PathBuf>, Vec<PathBuf>) {
             let (path, Ok(kind)) = (e.path(), e.file_type()) else { continue };
             if kind.is_dir() { if depth > 1 && walk(&path, depth - 1, files, dirs) { dirs.push(path); any = true; } continue; }
             let named = path.extension().is_some_and(|x| ["sh", "bash", "zsh", "js", "mjs", "cjs", "ts", "py", "rb", "pl"].iter().any(|s| x == *s));
-            if named || (kind.is_file() && e.metadata().is_ok_and(|m| m.permissions().mode() & 0o111 != 0)) { files.push(path); any = true; }
+            if named || (kind.is_file() && os::runs(&path)) { files.push(path); any = true; }
         }
         any
     }
@@ -145,21 +149,25 @@ fn scripts_in(b: &Bounds) -> (Vec<PathBuf>, Vec<PathBuf>) {
     (files, dirs)
 }
 /// Folders the user's shell looks for programs in, unless they're this thread's own.
+#[cfg(unix)]
 fn program_dirs(b: &Bounds) -> Vec<PathBuf> {
-    std::env::split_paths(&crate::proc::path()).filter_map(|p| p.canonicalize().ok())
+    std::env::split_paths(&crate::proc::path()).filter_map(|p| os::real(&p).ok())
         .filter(|p| p.is_dir() && p != Path::new("/") && ![&b.worktree, &b.tmp].iter().any(|own| p.starts_with(own))).collect()
 }
 /// Private things in the home folder that aren't secrets, so the user can let a project read them.
+#[cfg(unix)]
 fn personal() -> Vec<PathBuf> { under(PERSONAL) }
 /// Other projects outside the home folder's plain sight: the ones Orson has, those next to this one, and those on another disk with a link in the home folder.
+#[cfg(unix)]
 fn other_projects(b: &Bounds) -> Vec<PathBuf> {
     let h = home();
     let list = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path());
-    let linked = list(&h).filter(|p| p.is_symlink() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).filter_map(|p| p.canonicalize().ok()).filter(|p| ["/Volumes", "/mnt", "/media", "/run/media"].iter().any(|d| p.starts_with(d)));
-    let beside = b.project.parent().into_iter().flat_map(list).filter(|p| p.join(".git").exists()).filter_map(|p| p.canonicalize().ok());
+    let linked = list(&h).filter(|p| p.is_symlink() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).filter_map(|p| os::real(&p).ok()).filter(|p| ["/Volumes", "/mnt", "/media", "/run/media"].iter().any(|d| p.starts_with(d)));
+    let beside = b.project.parent().into_iter().flat_map(list).filter(|p| p.join(".git").exists()).filter_map(|p| os::real(&p).ok());
     b.others.iter().cloned().chain(beside).chain(linked).filter(|p| p.is_dir() && !h.starts_with(p)).collect()
 }
 /// Folders of programs the user runs. One in bin/ usually needs what's next to that.
+#[cfg(unix)]
 fn tools(b: &Bounds) -> Vec<PathBuf> {
     let (h, private) = (home(), personal());
     let whole = |p: PathBuf| match p.parent() { Some(up) if !h.starts_with(up) && !private.iter().any(|d| d == up) => up.to_path_buf(), _ => p };
@@ -168,14 +176,16 @@ fn tools(b: &Bounds) -> Vec<PathBuf> {
     under(TOOLS).into_iter().chain(program_dirs(b).into_iter().filter(|p| p.starts_with(&h)).map(whole)).chain(b.programs.iter().filter(|p| p.is_file()).map(folder)).collect()
 }
 /// What this thread is about, wherever it is.
+#[cfg(unix)]
 fn its_own(b: &Bounds) -> Vec<PathBuf> { [&b.project, &b.common_dir, &b.worktree, &b.tmp].into_iter().chain(&b.git_dir).chain(&b.reads).cloned().collect() }
+#[cfg(unix)]
 fn secrets(b: &Bounds) -> Vec<PathBuf> {
     let mut all = [under(SECRETS), under(&b.other_logins)].concat();
     if !b.profile.keychain { all.extend(under(&[KEYCHAIN])); }
     all
 }
 
-/// Linux can't refuse to create a file by name, so anything new gets caught afterwards.
+/// Only macOS can refuse to create a file by name, so anything new gets caught afterwards.
 pub struct Guard { before: Vec<PathBuf> }
 impl Guard {
     pub fn new(b: &Bounds) -> Guard { Guard { before: protected_in(b) } }
@@ -190,17 +200,22 @@ impl Guard {
     }
 }
 
+#[cfg(unix)]
 fn quote(p: &Path) -> String { serde_json::to_string(&p.to_string_lossy()).unwrap() }
+#[cfg(unix)]
 fn paths<P: AsRef<Path>>(kind: &str, paths: impl IntoIterator<Item = P>) -> String {
     paths.into_iter().map(|p| format!("({kind} {})", quote(p.as_ref()))).collect::<Vec<_>>().join(" ")
 }
+#[cfg(unix)]
 fn regex_escape(s: &str) -> String { s.chars().flat_map(|c| (!c.is_alphanumeric() && c != '/').then_some('\\').into_iter().chain([c])).collect() }
 /// Any capitalisation, because the Mac's disk doesn't tell them apart.
+#[cfg(unix)]
 fn any_case(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphabetic() { format!("[{}{}]", c.to_ascii_uppercase(), c.to_ascii_lowercase()) } else { regex_escape(&c.to_string()) }).collect()
 }
 
 /// macOS. Later rules win.
+#[cfg(unix)]
 fn seatbelt(b: &Bounds) -> String {
     let mut p = String::from("(version 1)\n(allow default)\n(deny file-write*)\n");
     // A rule with nothing in it would apply to everything.
@@ -250,6 +265,7 @@ fn seatbelt(b: &Bounds) -> String {
 }
 
 /// Linux. A private view of the filesystem, built up in order.
+#[cfg(unix)]
 fn bubblewrap(b: &Bounds) -> Vec<String> {
     let mut a: Vec<String> = vec![];
     let mut add = |parts: &[&str]| a.extend(parts.iter().map(|s| s.to_string()));
@@ -289,22 +305,40 @@ fn bubblewrap(b: &Bounds) -> Vec<String> {
 pub static SANDBOX: LazyLock<SandboxInfo> = LazyLock::new(|| {
     if cfg!(target_os = "macos") {
         let ready = Path::new("/usr/bin/sandbox-exec").exists();
-        return SandboxInfo { ready, reason: (!ready).then(|| "This version of macOS has no sandbox-exec.".into()) };
+        return SandboxInfo { ready, reason: (!ready).then(|| "This version of macOS has no sandbox-exec.".into()), limits: None };
     }
+    #[cfg(windows)]
+    return { let r = os::fence::possible(); SandboxInfo { ready: r.is_ok(), reason: r.err().map(|e| format!("Windows won't confine programs here: {e}")), limits: Some(LIMITS.into()) } };
+    #[cfg(unix)]
+    {
     // Being installed isn't enough: some distributions block what it needs.
     let r = crate::proc::quick(&["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid", "true"], 10);
     let reason = if r.ok() { None } else if r.missing { Some("Install bubblewrap so agents can be confined, for example: sudo apt install bubblewrap".into()) } else { Some(format!("bubblewrap can't start here: {}", r.stderr.trim())) };
-    SandboxInfo { ready: r.ok(), reason }
+    SandboxInfo { ready: r.ok(), reason, limits: None }
+    }
 });
+/// What the user should know about it on Windows.
+#[cfg(windows)]
+const LIMITS: &str = "On Windows, agents can read your files. They can only change their own copy of a project.";
+#[cfg(windows)]
+fn fence(b: &Bounds) -> os::fence::Fence {
+    let (scripts, _) = scripts_in(b);
+    let open = under(&b.profile.state).into_iter().chain([b.common_dir.join("objects"), b.tmp.clone(), b.data_dir.join("cache")]).chain(b.can_write.then(|| b.worktree.clone())).chain(b.git_dir.clone());
+    let closed = scripts.into_iter().chain(protected_in(b)).chain([b.worktree.join(".git"), b.common_dir.clone()]).chain(b.git_dir.iter().flat_map(|g| ["commondir", "gitdir", "config.worktree"].map(|f| g.join(f))));
+    os::fence::Fence { open: open.collect(), closed: closed.collect() }
+}
 
 pub fn confine(argv: Vec<String>, b: &Bounds) -> Vec<String> {
-    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let real = os::real_or;
     let b = Bounds {
         project: real(&b.project), common_dir: real(&b.common_dir), git_dir: b.git_dir.as_deref().map(real),
         worktree: real(&b.worktree), tmp: real(&b.tmp), data_dir: real(&b.data_dir), can_write: b.can_write,
         profile: b.profile.clone(), other_logins: b.other_logins.clone(),
         others: b.others.iter().map(|p| real(p)).collect(), reads: b.reads.iter().map(|p| real(p)).collect(), programs: b.programs.iter().map(|p| real(p)).collect(),
     };
+    #[cfg(windows)]
+    let wrap: Vec<String> = { let me = b.programs.first().cloned().unwrap_or_default(); vec![me.to_string_lossy().into(), "fence".into(), fence(&b).write_down(&b.data_dir), "--".into()] };
+    #[cfg(unix)]
     let wrap = if cfg!(target_os = "macos") { vec!["/usr/bin/sandbox-exec".into(), "-p".into(), seatbelt(&b)] } else { [vec!["bwrap".into()], bubblewrap(&b)].concat() };
     [wrap, argv].concat()
 }

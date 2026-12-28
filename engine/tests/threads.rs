@@ -1,3 +1,4 @@
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;
@@ -211,7 +212,7 @@ fn background_services_an_agent_starts_dont_outlive_it() {
     a.settle(&id);
     let pid: i32 = std::fs::read_to_string(a.worktree(&id).join("pid.txt")).unwrap().trim().parse().unwrap();
     // On Linux the number only means something inside the sandbox.
-    if cfg!(target_os = "macos") { a.until("the service is gone", || !orson::proc::alive(pid)); }
+    if cfg!(target_os = "macos") { a.until("the service is gone", || !orson::os::alive(pid)); }
 }
 
 #[test]

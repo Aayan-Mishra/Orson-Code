@@ -1,0 +1,55 @@
+name: Port
+on: { push: { branches: [port] } }
+permissions: { contents: write }
+concurrency: { group: port, cancel-in-progress: true }
+jobs:
+  windows-engine:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with: { path: "~/.cargo/registry\ntarget", key: "win-engine-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}", restore-keys: "win-engine-" }
+      - shell: bash
+        run: |
+          set -o pipefail
+          export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
+          { cargo test --locked -p orson-engine -p orson-cli --no-fail-fast -- --nocapture; } 2>&1 | grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' | tee /tmp/log.txt
+      - if: always()
+        shell: bash
+        run: |
+          git checkout -q --orphan log-windows-engine && git reset -q && cp /tmp/log.txt log.txt && git add -f log.txt
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "$GITHUB_SHA ${{ job.status }}" && git push -qf origin log-windows-engine
+  windows-app:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/cache@v6
+        with: { path: "~/.cargo/registry\ntarget", key: "win-app-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}", restore-keys: "win-app-" }
+      - shell: bash
+        run: |
+          set -o pipefail
+          export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
+          { npm ci && npm run ui && cargo test --locked -p orson-code; } 2>&1 | grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' | tee /tmp/log.txt
+      - if: always()
+        shell: bash
+        run: |
+          git checkout -q --orphan log-windows-app && git reset -q && cp /tmp/log.txt log.txt && git add -f log.txt
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "$GITHUB_SHA ${{ job.status }}" && git push -qf origin log-windows-app
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/cache@v6
+        with: { path: "~/.cargo/registry\ntarget", key: "linux-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}", restore-keys: "linux-" }
+      - run: |
+          set -o pipefail
+          export CARGO_TERM_COLOR=never CARGO_INCREMENTAL=0
+          { sudo apt-get update -qq && sudo apt-get install -yqq bubblewrap libwebkit2gtk-4.1-dev libxdo-dev librsvg2-dev libayatana-appindicator3-dev >/dev/null && npm ci && npm run ui && cargo test --locked --no-fail-fast; } 2>&1 | grep -v '^ *\(Compiling\|Downloaded\|Downloading\)' | tee /tmp/log.txt
+      - if: always()
+        run: |
+          git checkout -q --orphan log-linux && git reset -q && cp /tmp/log.txt log.txt && git add -f log.txt
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "$GITHUB_SHA ${{ job.status }}" && git push -qf origin log-linux

@@ -1,4 +1,5 @@
 //! The user's choices: how many agents at once, what to be told about, and a project's own check.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;

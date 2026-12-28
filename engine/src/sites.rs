@@ -1,6 +1,8 @@
 //! Websites being served on this computer, to look at in Orson's browser.
 
 use crate::Hold;
+use crate::os;
+#[cfg(target_os = "macos")]
 use crate::proc;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -88,8 +90,7 @@ pub struct Sites(Mutex<HashSet<(i32, u16)>>);
 impl Sites {
     /// Those running in `own`, and other projects of the user's. Not what's in `hidden`, nor what the system or an app runs for itself.
     pub fn look(&self, own: &Path, hidden: &Path) -> Vec<Site> {
-        let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.into());
-        let (own, hidden, home) = (real(own), real(hidden), real(Path::new(&std::env::var("HOME").unwrap_or("/".into()))));
+        let (own, hidden, home) = (os::real_or(own), os::real_or(hidden), os::real_or(&os::home()));
         let (all, folders) = listening();
         let mut found: Vec<((i32, u16), Site)> = vec![];
         for l in all {

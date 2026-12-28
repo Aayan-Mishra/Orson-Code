@@ -6,14 +6,13 @@
 //! `{id, error}`. In between it hears everything the interface would, as `{push}`.
 
 use crate::git::Res;
+use crate::os::{self, UnixListener, UnixStream, ours};
 use crate::types::Push;
 use crate::{Call, Engine, Hold};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
-use std::os::fd::AsRawFd;
-use std::os::unix::{fs::PermissionsExt, net::{UnixListener, UnixStream}};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
@@ -25,6 +24,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const BACKLOG: usize = 8192;
 
 fn door(data: &Path) -> PathBuf { data.join("orson.sock") }
+/// There while the app is opening, so nobody else starts an engine in the meantime.
+fn note(data: &Path) -> PathBuf { data.join("opening") }
+/// It doesn't count for long, in case the app never gets there.
+pub fn opening(data: &Path) -> bool { std::fs::metadata(note(data)).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d < Duration::from_secs(30))) }
 
 // ---- The side with the engine
 
@@ -58,7 +61,7 @@ pub fn open(engine: &Arc<Engine>, data: &Path, guests: &Guests, app: bool, leave
     let _ = std::fs::remove_file(&path);
     let e = |e: std::io::Error| format!("Couldn't open {}: {e}", path.display());
     let listener = UnixListener::bind(&path).map_err(e)?;
-    std::fs::set_permissions(&path, PermissionsExt::from_mode(0o600)).map_err(e)?;
+    os::private(&path).map_err(e)?;
     let (engine, guests, leave) = (engine.clone(), guests.clone(), Arc::new(leave));
     std::thread::spawn(move || {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -68,6 +71,7 @@ pub fn open(engine: &Arc<Engine>, data: &Path, guests: &Guests, app: bool, leave
             std::thread::spawn(move || { let _ = serve(s, n, &engine, &guests, app, &*leave); guests.0.hold().remove(&n); });
         }
     });
+    if app { let _ = std::fs::remove_file(note(data)); }
     Ok(Door(path))
 }
 
@@ -94,26 +98,6 @@ fn serve(s: UnixStream, n: u64, engine: &Arc<Engine>, guests: &Guests, app: bool
         if going { guests.all(|| json!({ "moving": true })); leave(); }
     }
     Ok(())
-}
-
-/// The folder is closed to other users already. This is in case it's somewhere that ignores permissions.
-fn ours(s: &UnixStream) -> bool {
-    let (fd, me) = (s.as_raw_fd(), unsafe { libc::geteuid() });
-    #[cfg(target_os = "linux")]
-    let them = {
-        let mut c = libc::ucred { pid: 0, uid: u32::MAX, gid: 0 };
-        let mut len = size_of::<libc::ucred>() as libc::socklen_t;
-        // SAFETY: `c` is as big as `len` says, and `fd` is open.
-        let ok = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut c).cast(), &mut len) } == 0;
-        ok.then_some(c.uid)
-    };
-    #[cfg(not(target_os = "linux"))]
-    let them = {
-        let (mut uid, mut gid) = (libc::uid_t::MAX, 0);
-        // SAFETY: both are written to and `fd` is open.
-        (unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } == 0).then_some(uid)
-    };
-    them == Some(me)
 }
 
 // ---- The other side
@@ -170,6 +154,12 @@ pub fn taken(data: &Path) -> bool { std::fs::File::open(data.join("lock")).is_ok
 /// Before the app starts an engine: get the one of the `orson` command to stop. Returns how much
 /// it's still doing, unless `force` is set. Zero means the folder is free.
 pub fn make_room(data: &Path, force: bool) -> usize {
+    let _ = std::fs::write(note(data), "");
+    let busy = ask_to_leave(data, force);
+    if busy > 0 { let _ = std::fs::remove_file(note(data)); }
+    busy
+}
+pub fn ask_to_leave(data: &Path, force: bool) -> usize {
     let Ok(link) = Link::connect(data, |_| {}) else { return 0 };
     if link.app { return 0; }
     let busy = link.call("leave", json!({ "force": force })).ok().and_then(|v| v["busy"].as_u64()).unwrap_or(0);

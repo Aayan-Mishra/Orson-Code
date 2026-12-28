@@ -222,6 +222,16 @@ impl Agent {
         ["no conversation found", "conversation not found", "session not found", "no rollout found", "thread not found", "no saved session"].iter().any(|s| e.contains(s))
     }
 
+    /// Every Git Bash of a user shares memory with the others, so on Windows it can't start behind
+    /// the fence. PowerShell can. Agents that would pick Git Bash are told.
+    pub fn with_powershell(&self, mut l: Launch) -> Launch {
+        match self {
+            Agent::Claude => { l.argv.extend(strings(&["--disallowedTools", "Bash"])); l.env.push(("CLAUDE_CODE_USE_POWERSHELL_TOOL".into(), "1".into())); }
+            Agent::OpenCode => l.env.push(("OPENCODE_CONFIG_CONTENT".into(), r#"{"shell":"powershell"}"#.into())),
+            _ => {}
+        }
+        l
+    }
     pub fn command(&self, a: &Ask) -> Launch {
         let model = |flag: &str| if a.model.is_empty() || a.model == "default" { vec![] } else { strings(&[flag, a.model]) };
         let resume = |flag: &str| a.session.map(|s| strings(&[flag, s])).unwrap_or_default();
@@ -478,6 +488,16 @@ mod tests {
         std::fs::write(file.path(), format!("a warning\n{list}\n")).unwrap();
         assert_eq!(codex_models(&in_full(&["cat", &file.path().to_string_lossy()], 10)), ["gpt-a", "gpt-b"]);
         assert!(codex_models("error: unrecognized subcommand").is_empty());
+    }
+    #[test]
+    fn agents_that_would_pick_git_bash_are_told_not_to() {
+        let start = |a: Agent| a.with_powershell(Launch { argv: vec!["x".into()], stdin: None, env: vec![] });
+        let claude = start(Agent::Claude);
+        assert_eq!(claude.argv, ["x", "--disallowedTools", "Bash"]);
+        assert_eq!(claude.env, [("CLAUDE_CODE_USE_POWERSHELL_TOOL".to_string(), "1".to_string())]);
+        let opencode = start(Agent::OpenCode);
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&opencode.env[0].1).unwrap()["shell"], "powershell");
+        assert!(start(Agent::Codex).env.is_empty());
     }
     #[test]
     fn an_agent_goes_by_the_same_id_everywhere() {

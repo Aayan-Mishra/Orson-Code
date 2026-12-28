@@ -99,7 +99,7 @@ fn wait_for_agents(b: &mut Base, rx: &Receiver<Msg>) {
 fn project(b: &mut Base) -> Res<Project> {
     if let Some(p) = b.here() { return Ok(p); }
     let dir = std::env::current_dir().map_err(|_| "This folder doesn't exist anymore")?;
-    if std::env::var_os("HOME").is_some_and(|h| dir == std::path::Path::new(&h)) { return Err("This is your home folder. Go to a project first, then run orson there.".into()); }
+    if dir == orson::os::home() { return Err("This is your home folder. Go to a project first, then run orson there.".into()); }
     let add = |init: bool| b.call::<Project>("addProject", json!({ "path": dir, "init": init }));
     match add(false) {
         Err(e) if e == "not-git" => {

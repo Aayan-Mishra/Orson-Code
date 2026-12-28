@@ -77,7 +77,7 @@ pub fn setup(what: Option<&str>, yes: bool) -> Res<i32> {
 /// In an empty folder, since some agents ask about the folder they're opened in.
 pub fn shell(cmd: &str) -> bool {
     let dir = host::data().map(|d| d.join("setup")).ok().filter(|d| std::fs::create_dir_all(d).is_ok()).unwrap_or("/".into());
-    std::process::Command::new("/bin/sh").args(["-c", cmd]).current_dir(dir).status().is_ok_and(|s| s.success())
+    orson::os::command(&if cfg!(windows) { orson::os::makers_shell(cmd) } else { orson::os::shell(cmd) }).current_dir(dir).status().is_ok_and(|s| s.success())
 }
 
 fn latest(b: &Base, id: Option<&str>) -> Res<Thread> {
@@ -147,8 +147,8 @@ pub fn print(w: &Wishes, text: Option<String>, resume: Option<Option<String>>) -
     let on = match &resume { Some(id) => Some(match id { Some(id) => b.find(id)?.clone(), None => latest(&b, None)? }), None => None };
     let who = if !w.who.is_empty() { w.who.iter().map(|x| b.member(x)).collect::<Res<Vec<_>>>()? } else { on.as_ref().map_or_else(|| b.usual(&p.id), team_of) };
     let m = message(&text, &who, w.access.or(on.as_ref().map(|t| t.access)).unwrap_or(b.settings.access));
-    // SAFETY: the handler only sets a flag. Whoever stops this wants the agent to stop too.
-    for s in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] { unsafe { libc::signal(s, tty::ended as *const () as libc::sighandler_t); } }
+    // Whoever stops this wants the agent to stop too.
+    tty::end_on_ctrl_c();
     let (id, before) = match on {
         Some(t) => { b.call::<Value>("send", json!({ "thread": t.id, "message": m }))?; (t.id, t.turns.last().map_or(0, |x| x.n)) }
         None => {

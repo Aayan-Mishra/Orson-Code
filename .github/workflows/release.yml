@@ -1,0 +1,93 @@
+# Tests and builds Orson on every system, installs what came out the way people do, and opens it.
+# A tag like v0.2.0 also puts it online, which is where the installers get it from.
+name: Release
+on:
+  push: { branches: [main], tags: ["v*"] }
+  pull_request:
+permissions: { contents: read }
+concurrency: { group: "release-${{ github.ref }}", cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+defaults: { run: { shell: bash } }
+
+jobs:
+  test:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, ubuntu-22.04, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/cache@v6
+        with: { path: "~/.cargo/registry\ntarget", key: "test-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}" }
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -yqq bubblewrap libwebkit2gtk-4.1-dev librsvg2-dev >/dev/null
+      - run: npm ci
+      - run: npm run ui
+      - run: cargo test --locked --workspace --no-fail-fast
+
+  build:
+    strategy: { fail-fast: false, matrix: { include: [{ os: macos-15, for: macos-arm64 }, { os: ubuntu-22.04, for: linux-x64 }, { os: ubuntu-22.04-arm, for: linux-arm64 }, { os: windows-latest, for: windows-x64 }] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/cache@v6
+        with: { path: "~/.cargo/registry\ntarget", key: "build-${{ matrix.for }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}" }
+      # The oldest Ubuntu there is here, so it works on everything newer.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -yqq libwebkit2gtk-4.1-dev librsvg2-dev >/dev/null
+      - run: npm ci
+      - run: scripts/release.sh
+      - uses: actions/upload-artifact@v7
+        with: { name: "${{ matrix.for }}", path: release, if-no-files-found: error, retention-days: 3 }
+
+  install:
+    needs: build
+    strategy: { fail-fast: false, matrix: { os: [macos-15, ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: parts }
+      - run: scripts/gather.sh parts release
+      - if: runner.os != 'Windows'
+        run: scripts/try-release.sh release
+      - if: runner.os == 'Windows'
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/try-release.ps1 release
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "seen-${{ matrix.os }}", path: seen, if-no-files-found: ignore, retention-days: 3 }
+
+  install-elsewhere:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy: { fail-fast: false, matrix: { include: [{ image: "debian:12", get: "apt-get update -qq && apt-get install -yqq sudo python3 procps curl xvfb imagemagick dbus-x11 >/dev/null" }, { image: "fedora:latest", get: "dnf install -yq sudo python3 procps-ng gawk xorg-x11-server-Xvfb ImageMagick dbus-daemon >/dev/null" }, { image: "archlinux:latest", get: "pacman -Syu --noconfirm --needed sudo python procps-ng xorg-server-xvfb imagemagick dbus >/dev/null" }] } }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: parts }
+      - run: scripts/gather.sh parts release
+      # Someone who isn't an administrator, but may use sudo. Containers can't make sandboxes of their own unless they're allowed to.
+      - run: |
+          mkdir -m 777 seen
+          docker run --rm --privileged -v "$PWD:/orson:ro" -v "$PWD/seen:/seen" "${{ matrix.image }}" sh -c '${{ matrix.get }}; useradd -m -s /bin/bash sam && echo "sam ALL=(ALL) NOPASSWD: ALL" >> /etc/sudoers && cd /orson && exec sudo -u sam -H env LANG=C.UTF-8 SEEN=/seen scripts/try-release.sh release'
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: "seen-elsewhere-${{ strategy.job-index }}", path: seen, if-no-files-found: ignore, retention-days: 3 }
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, install, install-elsewhere]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: parts }
+      - run: |
+          scripts/gather.sh parts release
+          grep -qx "version=${GITHUB_REF_NAME#v}" release/latest.txt || { echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says something else."; exit 1; }
+          cp install.sh install.ps1 release/
+          gh release create "$GITHUB_REF_NAME" release/* --title "Orson Code ${GITHUB_REF_NAME#v}" --generate-notes
+        env: { GH_TOKEN: "${{ github.token }}" }

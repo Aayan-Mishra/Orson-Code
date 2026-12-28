@@ -1,6 +1,6 @@
 //! Git, for worktrees, snapshots and getting work back to the user.
 
-use crate::Hold;
+use crate::{Hold, os};
 use crate::types::FileStat;
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -52,6 +52,7 @@ struct Setting { theirs: bool, key: String, value: String }
 fn listed(cwd: &Path, env: &[(&str, &OsStr)]) -> Res<Vec<Setting>> {
     let mut c = Command::new("git");
     for k in FROM_A_HOOK { c.env_remove(k); }
+    os::quiet(&mut c);
     let out = c.args(["config", "--list", "--show-scope", "-z"]).current_dir(cwd).envs(env.iter().copied()).stdin(Stdio::null()).output().map_err(no_git)?;
     if !out.status.success() { return Err(String::from_utf8_lossy(&out.stderr).trim().into()); }
     let text = String::from_utf8_lossy(&out.stdout);
@@ -103,7 +104,7 @@ fn git_out(cwd: &Path, args: &[&str], env: &[(&str, &OsStr)], input: Option<&[u8
     let mut c = Command::new("git");
     for k in FROM_A_HOOK { c.env_remove(k); }
     c.args(args).current_dir(cwd).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").envs(safe).envs(env.iter().copied());
-    c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    os::quiet(&mut c).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(no_git)?;
     let mut stdin = child.stdin.take().unwrap();
     let input = input.unwrap_or_default().to_vec();
@@ -154,7 +155,7 @@ pub fn copy_dir(from: &Path, to: &Path, skip: &[&str]) -> std::io::Result<()> {
         let e = e?;
         if skip.iter().any(|s| e.file_name() == *s) { continue; }
         let (kind, dest) = (e.file_type()?, to.join(e.file_name()));
-        if kind.is_symlink() { std::os::unix::fs::symlink(std::fs::read_link(e.path())?, dest)?; }
+        if kind.is_symlink() { os::link(&std::fs::read_link(e.path())?, &dest)?; }
         else if kind.is_dir() { copy_dir(&e.path(), &dest, skip)?; }
         else if kind.is_file() { std::fs::copy(e.path(), dest)?; }
     }

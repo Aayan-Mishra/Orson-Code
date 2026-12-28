@@ -40,7 +40,7 @@ export interface LocalInfo {
   ollama: "running" | "stopped" | "missing"; memory: number; models: { id: string; server: string; bytes: number; fits: boolean }[];
   catalog: { tag: string; note: string; bytes: number; fits: boolean; pull: { done: number; total: number; error: string | null } | null }[];
 }
-export interface Machine { agents: AgentInfo[]; vm: { ready: boolean; isVm: boolean; name: string | null; reason: string | null; fix: Fix | null }; local: LocalInfo; sandbox: { ready: boolean; reason: string | null } }
+export interface Machine { agents: AgentInfo[]; vm: { ready: boolean; isVm: boolean; name: string | null; reason: string | null; fix: Fix | null }; local: LocalInfo; sandbox: { ready: boolean; reason: string | null; limits: string | null } }
 export interface Standing { agent: string; agentName: string; model: string; checked: number; passed: number; firstTry: number; medianMs: number | null }
 export interface Site { port: number; program: string; folder: string; own: boolean }
 /** What's running, what would start this thread's project, and whether that's on. */

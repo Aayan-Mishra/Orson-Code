@@ -1,5 +1,6 @@
 //! Installing, signing in and updating, on a pretend computer. Every program an agent's maker
 //! gives out is a stand-in here, and so is `curl`, so nothing is ever downloaded or signed in to.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;

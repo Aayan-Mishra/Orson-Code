@@ -26,14 +26,13 @@ const TOOLS: [(&str, &str, &[(&str, &str)]); 4] = [
     ("read_file", "Read a file.", &[("path", "Path relative to the project root")]),
     ("write_file", "Create a file, or replace all of its contents.", &[("path", "Path relative to the project root"), ("content", "The complete new contents")]),
     ("edit_file", "Replace one exact piece of text in a file.", &[("path", "Path relative to the project root"), ("old_text", "Text to replace, copied exactly from the file"), ("new_text", "What to put in its place")]),
-    ("run_command", "Run a shell command in the project root and see its output.", &[("command", "The command")]),
+    ("run_command", if cfg!(windows) { "Run a command with Windows' cmd.exe in the project root and see its output." } else { "Run a shell command in the project root and see its output." }, &[("command", "The command")]),
 ];
 
 fn emit(v: Value) { let mut o = std::io::stdout().lock(); let _ = writeln!(o, "{v}"); let _ = o.flush(); }
 
 fn sh(cwd: &Path, command: &str) -> (bool, String) {
-    let argv = ["/bin/sh".to_string(), "-c".into(), command.into()];
-    let r = proc::run(Run::new(&argv, cwd, Duration::from_secs(180)));
+    let r = proc::run(Run::new(&crate::os::shell(command), cwd, Duration::from_secs(180)));
     let text = proc::strip_ansi(r.text.trim());
     let end = if r.timed_out { "stopped after 3 minutes".into() } else { r.code.map_or("killed".into(), |c| format!("exit code {c}")) };
     (r.ok(), format!("{}\n[{end}]", if text.is_empty() { "(no output)" } else { &text }))

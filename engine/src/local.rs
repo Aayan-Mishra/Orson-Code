@@ -1,6 +1,6 @@
 //! Models running on this computer, with nothing for the user to configure.
 
-use crate::Hold;
+use crate::{Hold, os};
 use crate::types::{CatalogModel, LocalInfo, LocalModel, Ollama, Pull};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,11 +30,7 @@ const CATALOG: [(&str, &str); 9] = [
 ];
 fn ollama_url() -> String { std::env::var("ORSON_OLLAMA_URL").unwrap_or_else(|_| "http://127.0.0.1:11434".into()) }
 
-pub static MEMORY: LazyLock<u64> = LazyLock::new(|| {
-    // SAFETY: sysconf only reads system settings.
-    let (pages, size) = unsafe { (libc::sysconf(libc::_SC_PHYS_PAGES), libc::sysconf(libc::_SC_PAGESIZE)) };
-    (pages.max(0) as u64) * (size.max(0) as u64)
-});
+pub static MEMORY: LazyLock<u64> = LazyLock::new(os::memory);
 /// Room for the conversation. Ollama's default is small enough that agents
 /// silently forget the task, and its OpenAI-style API can't change it.
 pub fn context_size() -> usize { match *MEMORY { m if m < 12_000_000_000 => 16_384, m if m < 26_000_000_000 => 32_768, _ => 65_536 } }
@@ -60,7 +56,7 @@ pub fn post_lines(url: &str, body: &Value, mut line: impl FnMut(&str) -> Result<
 }
 
 pub fn ollama_bin() -> Option<PathBuf> {
-    std::env::split_paths(&crate::proc::path()).map(|d| d.join("ollama")).chain(["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama", "/Applications/Ollama.app/Contents/Resources/ollama"].map(PathBuf::from)).find(|p| p.is_file())
+    crate::proc::which("ollama").or_else(|| ["/usr/local/bin/ollama", "/opt/homebrew/bin/ollama", "/Applications/Ollama.app/Contents/Resources/ollama"].map(PathBuf::from).into_iter().chain([os::home().join("AppData/Local/Programs/Ollama/ollama.exe")]).find(|p| p.is_file()))
 }
 static SERVED: Mutex<Option<Child>> = Mutex::new(None);
 fn alive() -> bool { get(&format!("{}/api/version", ollama_url()), 2).is_some() }
@@ -71,7 +67,7 @@ fn ensure_ollama() -> Ollama {
     if std::env::var_os("ORSON_OLLAMA_URL").is_some() { return Ollama::Stopped; }
     let mut served = SERVED.hold();
     if served.as_mut().is_none_or(|c| c.try_wait().is_ok_and(|s| s.is_some())) {
-        *served = Command::new(bin).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+        *served = os::quiet(&mut Command::new(bin)).arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
     }
     for _ in 0..40 {
         std::thread::sleep(Duration::from_millis(250));
@@ -82,11 +78,7 @@ fn ensure_ollama() -> Ollama {
 pub fn shutdown() {
     let Some(mut c) = SERVED.hold().take() else { return };
     // Ask first. Killed outright, it would leave the loaded model in memory.
-    // SAFETY: this is our own child, and it hasn't been waited for yet.
-    unsafe { libc::kill(c.id() as i32, libc::SIGTERM) };
-    for _ in 0..60 { if c.try_wait().is_ok_and(|s| s.is_some()) { return; } std::thread::sleep(Duration::from_millis(50)); }
-    let _ = c.kill();
-    let _ = c.wait();
+    os::stop(&mut c);
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

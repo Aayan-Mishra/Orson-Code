@@ -3,7 +3,7 @@
 
 use crate::proc::{self, strip_ansi, tail};
 use crate::types::Push;
-use crate::{Hold, setup};
+use crate::{Hold, os, setup};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -11,7 +11,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
-struct Term { master: Box<dyn MasterPty + Send>, input: mpsc::Sender<Vec<u8>>, killer: Box<dyn ChildKiller + Send + Sync>, group: Option<i32>, closed: bool }
+struct Term { master: Box<dyn MasterPty + Send>, input: mpsc::Sender<Vec<u8>>, killer: Box<dyn ChildKiller + Send + Sync>, group: Option<os::Group>, closed: bool }
 #[derive(Clone, Default)]
 pub struct Terms(Arc<Mutex<HashMap<String, Term>>>);
 
@@ -40,11 +40,11 @@ impl Terms {
         let e = |e: String| format!("Couldn't open a terminal: {e}");
         let pair = native_pty_system().openpty(PtySize { rows: o.rows, cols: o.cols, pixel_width: 0, pixel_height: 0 }).map_err(|x| e(x.to_string()))?;
         let own_shell = matches!(o.what, What::Shell);
+        let start = |argv: Vec<String>| CommandBuilder::from_argv(argv.into_iter().map(Into::into).collect());
         let mut cmd = match o.what {
-            // A download that fails has to count, even if the shell it's piped to is happy with nothing.
-            What::Command(c) => { let mut b = CommandBuilder::new("bash"); b.args(["-o", "pipefail", "-c", c]); for (k, v) in setup::QUIET { b.env(k, v); } b }
-            What::Exactly { argv, env, unset } => { let mut b = CommandBuilder::from_argv(argv.into_iter().map(Into::into).collect()); for k in unset { b.env_remove(k); } for (k, v) in env { b.env(k, v); } b }
-            What::Shell => { let mut b = CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())); b.arg("-l"); b }
+            What::Command(c) => { let mut b = start(os::makers_shell(c)); for (k, v) in setup::QUIET { b.env(k, v); } b }
+            What::Exactly { argv, env, unset } => { let mut b = start(argv); for k in unset { b.env_remove(k); } for (k, v) in env { b.env(k, v); } b }
+            What::Shell => start(os::own_shell()),
         };
         cmd.cwd(o.cwd);
         for k in proc::HIDDEN_ENV { cmd.env_remove(k); }
@@ -60,7 +60,7 @@ impl Terms {
         let (input, typed) = mpsc::channel::<Vec<u8>>();
         std::thread::spawn(move || for text in typed { if writer.write_all(&text).and_then(|_| writer.flush()).is_err() { break; } });
         // A terminal's first program leads a group of its own. A shell sees to its own jobs.
-        let group = child.process_id().map(|p| p as i32).filter(|_| !own_shell);
+        let group = child.process_id().filter(|_| !own_shell).and_then(os::Group::in_terminal);
         self.0.hold().insert(o.id.into(), Term { master: pair.master, input, killer: child.clone_killer(), group, closed: false });
 
         let (all, id) = (self.clone(), o.id.to_string());
@@ -91,7 +91,9 @@ impl Terms {
             // Something left in the background can hold a terminal open forever.
             let _ = read_all.recv_timeout(Duration::from_secs(1));
             let words = last_words(&screen.hold().take().unwrap_or_default());
-            let closed = all.0.hold().remove(&id).is_some_and(|t| t.closed);
+            let gone = all.0.hold().remove(&id);
+            let closed = gone.as_ref().is_some_and(|t| t.closed);
+            if let Some(g) = gone.and_then(|t| t.group) { g.done(); }
             push(Push::TermClosed { id });
             done(End { ok, closed, words });
         });
@@ -112,11 +114,11 @@ impl Terms {
             t.closed = true;
             let _ = t.killer.kill();
             let Some(group) = t.group else { continue };
-            proc::signal(group, libc::SIGHUP);
+            group.hang_up();
             let (all, id) = (self.clone(), id.clone());
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(3));
-                if all.0.hold().get(&id).is_some_and(|t| t.group == Some(group)) { proc::signal(group, libc::SIGKILL); }
+                if all.0.hold().get(&id).is_some_and(|t| t.group == Some(group)) { group.kill(); }
             });
         }
     }

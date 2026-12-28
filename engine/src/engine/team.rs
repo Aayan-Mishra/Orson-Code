@@ -8,7 +8,7 @@
 use super::*;
 use crate::git::Merged;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
+use crate::os::UnixStream;
 
 const MOST_PARTS: usize = 8;
 /// So that two agents can't keep each other busy forever.

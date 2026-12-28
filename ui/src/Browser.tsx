@@ -14,6 +14,8 @@ export function toUrl(text: string): string | null {
 /** The part of an address that says where you are. */
 const short = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
 const at = (s: Site) => `http://localhost:${s.port}/`;
+/** Off the Mac, the window can't show pages yet. They open in the browser people have. */
+const outside = inApp && !hasPages;
 const SIZES = [["smartphone", "Phone", 390], ["tablet", "Tablet", 820], ["monitor", "Desktop", 1280]] as const;
 
 /** What each thread's page was last sent to, so it's still where it was when someone comes back to it. */
@@ -31,7 +33,7 @@ export function Browser({ t }: { t: Thread }) {
   const failed = !!now?.failed, page = !!url && !typing && !log && !failed;
 
   const look = useCallback(() => call<Sites>("sites", { thread: t.id }).then((s) => { setSites(s); return s; }, () => null), [t.id]);
-  const show = (to: string) => { setError(""); setTyping(false); setLog(false); setWaiting(null); opened.delete(t.id); setNow(null); setTab(t.id, { url: to }); setText(short(to)); };
+  const show = (to: string) => { if (outside) { setError(""); setWaiting(null); return void openUrl(to); } setError(""); setTyping(false); setLog(false); setWaiting(null); opened.delete(t.id); setNow(null); setTab(t.id, { url: to }); setText(short(to)); };
   const start = () => { forgetTerm(term); setError(""); setTyping(false); setRun((n) => n + 1); setWaiting(sites?.running.filter((s) => s.own).map((s) => s.port) ?? []); setLog(true); };
 
   // Keep up with what's running, more closely while the list is on screen or something is starting.
@@ -101,13 +103,13 @@ export function Browser({ t }: { t: Thread }) {
   return <div className="web">
     <form className="web-bar" onSubmit={(e) => { e.preventDefault(); const to = toUrl(text); if (to) { show(to); field.current?.blur(); } else setError("Type a web address, or a port like 3000."); }}>
       {hasPages && <><Tap icon="arrow-left" label="Back" disabled={!now?.back} onClick={() => void pages.go(t.id, "back")} /><Tap icon="arrow-right" label="Forward" disabled={!now?.forward} onClick={() => void pages.go(t.id, "forward")} /></>}
-      {now?.loading ? <Tap icon="x" label="Stop loading" onClick={() => void pages.go(t.id, "stop")} /> : <Tap icon="rotate-cw" size={15} label="Reload" disabled={!url} onClick={reload} />}
+      {now?.loading ? <Tap icon="x" label="Stop loading" onClick={() => void pages.go(t.id, "stop")} /> : !outside && <Tap icon="rotate-cw" size={15} label="Reload" disabled={!url} onClick={reload} />}
       <input ref={field} className={`fld ${now?.loading && page ? "busy" : ""}`} type="text" inputMode="url" aria-label="Address" placeholder="Address or port" spellCheck={false} autoComplete="off" title={now?.title || undefined} value={text}
         onFocus={(e) => { setTyping(true); setText(where); requestAnimationFrame(() => e.target.select()); }} onChange={(e) => { setText(e.target.value); setError(""); }} onBlur={() => { setTyping(false); setError(""); }}
         onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); e.currentTarget.blur(); } }} />
-      {SIZES.map(([icon, name, w]) => <Tap key={icon} className="wide" icon={icon} label={`${name} width`} aria-pressed={wide === w} disabled={!url} onClick={() => setTab(t.id, { wide: wide === w ? null : w })} />)}
+      {!outside && SIZES.map(([icon, name, w]) => <Tap key={icon} className="wide" icon={icon} label={`${name} width`} aria-pressed={wide === w} disabled={!url} onClick={() => setTab(t.id, { wide: wide === w ? null : w })} />)}
       {(sites?.on || log) && <Tap icon="terminal" label="What your project prints" aria-pressed={log} onClick={() => setLog(!log)} />}
-      <Tap icon="external-link" size={15} label="Open in your browser" disabled={!url} onClick={() => void openUrl(where)} />
+      {!outside && <Tap icon="external-link" size={15} label="Open in your browser" disabled={!url} onClick={() => void openUrl(where)} />}
     </form>
     {error && <p className="web-note no" role="alert">{error}</p>}
     {log ? <><div className="web-note line"><code className="cut">{sites?.start}</code><span className={`grow ${waiting && sites?.on ? "wave" : "t3"}`}>{waiting ? "Starting" : sites?.on ? "" : "Stopped"}</span>
@@ -117,7 +119,7 @@ export function Browser({ t }: { t: Thread }) {
       : <div className="web-start">
         {failed && !typing && <section><h2>Couldn’t open {short(url)}</h2><p className="t3">{/^https?:\/\/(localhost|127\.|\[::1\])/.test(url) ? "Nothing is answering there. Is it still running?" : "Check the address and your connection."}</p><Button kind="solid" onClick={reload}>Try again</Button></section>}
         {own.length > 0 && <section><h2>This thread</h2>{own.map(site)}</section>}
-        {sites && !sites.on && !own.length && (sites.start && ready ? <section><h2>This thread</h2><p className="t3">Start this thread’s copy and look at it here.{t.access !== "full" && " It runs in the sandbox."}</p><div className="line"><Button kind="inv" onMouseDown={(e) => e.preventDefault()} onClick={start}>Start</Button><code className="cut">{sites.start}</code></div></section>
+        {sites && !sites.on && !own.length && (sites.start && ready ? <section><h2>This thread</h2><p className="t3">{outside ? "Start this thread’s copy and open it in your browser." : "Start this thread’s copy and look at it here."}{t.access !== "full" && " It runs in the sandbox."}</p><div className="line"><Button kind="inv" onMouseDown={(e) => e.preventDefault()} onClick={start}>Start</Button><code className="cut">{sites.start}</code></div></section>
           : project && ready && <section><h2>This thread</h2><p className="t3">Orson doesn’t know how to start this project.</p><Button kind="solid" onMouseDown={(e) => e.preventDefault()} onClick={() => go({ kind: "project", id: project.id })}>Set a start command</Button></section>)}
         {others.length > 0 && <section><h2>Also running on this computer</h2>{others.map(site)}</section>}
       </div>}

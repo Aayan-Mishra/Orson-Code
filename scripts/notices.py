@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Writes THIRD-PARTY.txt: the licenses of everything that ships inside the app.
+"""Writes THIRD-PARTY.txt: the licenses of everything that ships inside the app on this kind of computer.
+scripts/release.sh runs it too, because each system needs some libraries of its own.
 
 Fails if something with a license that could restrict Orson's own code sneaks in.
 Run it after adding or updating a library: python3 scripts/notices.py
@@ -60,11 +61,11 @@ items += [("lucide (icons)", "", "ISC", "https://github.com/lucide-icons/lucide"
           ("@lobehub/icons-static-svg (agent logos)", "", "MIT", "https://github.com/lobehub/lobe-icons", [(ROOT / "ui/src/logos/LICENSE").read_text()] if Path("ui/src/logos/LICENSE").exists() else [])]
 
 bad = [i for i in items if not i[2] or not allowed(i[2])]
-items.sort(key=lambda i: i[0].lower())
+items.sort(key=lambda i: (i[0].lower(), i[1]))
 bytext = {}
 for n, v, l, r, t in items:
     for x in t or [f"(No license file included. Declared license: {l}. See {r})"]: bytext.setdefault(x, []).append(f"{n} {v}".strip())
-with open("THIRD-PARTY.txt", "w") as f:
+with open("THIRD-PARTY.txt", "w", encoding="utf-8") as f:
     f.write("Orson Code includes the libraries below. Thank you to everyone who made them.\nAgent names and logos are trademarks of their owners. Orson Code isn't affiliated with or endorsed by them.\n\n")
     for n, v, l, r, _ in items: f.write(f"{n} {v}  {l}  {r}\n".replace("   ", "  "))
     for x, who in bytext.items(): f.write("\n" + "=" * 78 + "\n" + ", ".join(who) + "\n" + "-" * 78 + "\n" + x + "\n")

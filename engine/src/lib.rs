@@ -8,6 +8,7 @@ pub mod git;
 pub mod link;
 pub mod local;
 pub mod local_agent;
+pub mod os;
 pub mod proc;
 pub mod sandbox;
 pub mod setup;
@@ -31,6 +32,10 @@ pub fn helper(args: &[String]) -> Option<i32> {
         Some("local-agent") => { local_agent::main(); Some(0) }
         Some("vm") => Some(vm::client(&args[1..])),
         Some("check") => Some(check::main(&args[1..])),
+        #[cfg(windows)]
+        Some("fence") => Some(os::fence::main(&args[1..])),
+        #[cfg(windows)]
+        Some("go") => Some(os::fence::go(&args[1..])),
         Some("team") => Some(engine::team::client(&args[1..])),
         _ => None,
     }

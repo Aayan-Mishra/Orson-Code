@@ -1,4 +1,5 @@
 //! Orson's own agent against a pretend model server that follows a script.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;

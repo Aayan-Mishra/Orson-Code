@@ -43,6 +43,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "host") { std::process::exit(host::run()); }
     if let Some(code) = orson::helper(&args) { std::process::exit(code); }
+    tty::colors();
     let code = go(args).unwrap_or_else(|e| { eprintln!("{}{e}", if tty::plain() { "" } else { "\x1b[31m✗\x1b[0m " }); 1 });
     std::process::exit(code);
 }

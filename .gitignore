@@ -10,3 +10,4 @@ playground
 # The home page and the design files aren't public.
 /site
 /design
+__pycache__

@@ -113,7 +113,8 @@ start, end = "        // From scripts/themes.py.\n", "\n    }"
 i = rust.index(start) + len(start); j = rust.index(end, i)
 if (new := rust[:i] + "\n".join(rows) + rust[j:]) != rust: (ROOT / "app/src/main.rs").write_text(new)
 
-# The swatches on the home page.
+# The swatches on the home page, which is in a repository of its own.
+if not (ROOT / "site").exists(): raise SystemExit
 site = (ROOT / "site/components/themes.tsx").read_text()
 rows = ["  " + repr([n, n.capitalize(), *({**bases[0], **d}[k].lower() for k in ("win", "pop", "inv"))]).replace("'", '"') + "," for n, (d, _) in looks.items()]
 start, end = "const LOOKS = [\n", "\n] as const;"

@@ -279,7 +279,7 @@ pub struct LocalInfo { pub ollama: Ollama, pub memory: u64, pub models: Vec<Loca
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SandboxInfo { pub ready: bool, pub reason: Option<String> }
+pub struct SandboxInfo { pub ready: bool, pub reason: Option<String>, /** What it can't do on this system. */ #[serde(default)] pub limits: Option<String> }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

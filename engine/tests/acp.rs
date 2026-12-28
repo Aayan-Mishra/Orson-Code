@@ -1,4 +1,5 @@
 //! Agents that speak the Agent Client Protocol, against a pretend one.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;

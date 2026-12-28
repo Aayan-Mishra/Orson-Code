@@ -11,6 +11,7 @@ use tauri::{Url, WebviewWindow};
 
 /// Where in the window, in the interface's own pixels. A scale under 1 makes a page think it has more room.
 #[derive(Clone, Copy, Deserialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct Place { x: f64, y: f64, width: f64, height: f64, scale: f64 }
 
 #[derive(Default, Serialize)]

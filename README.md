@@ -7,7 +7,7 @@ coding agents you already have, alone or as a team.
 - **Or let Auto pick.** It looks at what you're asking for, who has done well at that in this project and who is signed in, and says why it chose. If that agent can't go on, another takes over. You can fix who gets what in Settings.
 - **Local models without the setup.** One click downloads a model that fits your computer. Orson has its own agent for them.
 - **Teams.** Give a job to several agents. The first one splits it up, they work at the same time, tell each other what they find, and you get one result.
-- **Nothing touches your folder until you say so.** Every thread works in its own copy, inside a sandbox that also keeps your passwords, documents and other projects out of sight.
+- **Nothing touches your folder until you say so.** Every thread works in its own copy, inside a sandbox. On macOS and Linux that also keeps your passwords, documents and other projects out of sight.
 - **Risky things run in a throwaway Linux VM.** Tests can run there after every change, and agents can use one whenever they like.
 - **Failures go back to the agent.** You hear about it when the tests pass, or when they still don't.
 - **A browser next to every thread.** Start what the agent made, look at it at phone, tablet or desktop size, and follow links without leaving Orson. Only on a Mac so far; elsewhere links open in your own browser.
@@ -37,6 +37,7 @@ Unless you give one full access, an agent runs in a sandbox:
 
 - **It can change** its own copy of the project, temporary files and its own history. Not your folder, your Git settings, or its own settings, hooks and scripts.
 - **It can't read** saved passwords and keys, browser data, shell history, other agents' logins, or anything visible in your home folder apart from the project and your programs. If a project needs another folder, add it under **Privacy** in the project's settings.
+- **On Windows it can read** all your files, passwords included. It still can't change anything but its own copy and the copies of other threads.
 - **It can use the internet**, so it can send out what it can read. That includes the project itself, and any passwords in it.
 
 A project can come from anyone, so Orson doesn't run programs that a project's own Git settings ask for:
@@ -49,13 +50,21 @@ The sandbox hides the places where passwords usually are. It can't know about on
 
 ## Install it
 
-Once the files are on the site:
+On a Mac or Linux:
 
 ```bash
 curl -fsSL https://orson.aayanmishra.com/install.sh | bash
 ```
 
-It checks your Mac, the tools Orson uses and every agent, installs the app, and offers to install, update or sign in to what you choose. Running it again updates Orson. Add `-s -- --check` after `bash` to only look, or `-s -- --help` to see the rest.
+On Windows, in PowerShell:
+
+```powershell
+irm https://orson.aayanmishra.com/install.ps1 | iex
+```
+
+It checks your computer, the tools Orson uses and every agent, installs the app, and offers to install, update or sign in to what you choose. Running it again updates Orson. To only look, add `-s -- --check` after `bash`, or download `install.ps1` and run it with `-Check`. `--help` and `-Help` show the rest.
+
+The installers get the app from this repository's [releases](https://github.com/Aayan-Mishra/Orson-Code/releases). It isn't signed with a paid certificate, so Windows may ask before it opens the first time.
 
 ## Build it
 
@@ -75,8 +84,8 @@ The app ends up in `target/release/bundle`. While working on it, `npm run app` o
 |---|---|
 | `npm run app` | Opens the app, reloading as you change it |
 | `npm run build` | Builds the app |
-| `./scripts/release.sh` | Builds the app with the command in it, and puts the installer and the app in `release` and in the site |
-| `./install.sh --from "$PWD/release"` | Tries the installer with that, without the site |
+| `./scripts/release.sh` | Builds the app and the command for the computer it runs on, and puts them in `release` |
+| `./install.sh --from "$PWD/release"` | Tries the installer with that, without the internet |
 | `cargo run -p orson-cli` | Runs the `orson` command |
 | `npm test` | Runs the tests |
 | `./scripts/test-linux.sh cargo test -p orson-engine -p orson-cli` | Runs them on Linux, from a Mac |
@@ -87,8 +96,12 @@ Set `ORSON_DATA` to a folder to try things without touching your real threads.
 
 ## Release it
 
-1. Set the new version in `Cargo.toml`.
-2. Run `./scripts/release.sh`.
+1. Set the new version in `Cargo.toml` and commit it.
+2. Tag it, for example `git tag v0.2.0`, and push the tag.
+
+GitHub then tests and builds it on macOS, Linux and Windows, installs each one the way people do, and puts it online if all of that worked. `.github/workflows/release.yml` has the steps.
+
+If `install.sh` or `install.ps1` changed, copy them to the website too.
 
 ## Where things are
 
@@ -98,9 +111,9 @@ Set `ORSON_DATA` to a folder to try things without touching your real threads.
 | `app` | The window around it: menus, notifications, the browser, quitting safely |
 | `cli` | The `orson` command. It talks to the app's engine, or starts one in the background |
 | `ui` | The interface, in React |
-| `install.sh` | The installer people run |
+| `install.sh`, `install.ps1` | The installers people run, for Mac and Linux and for Windows |
 
-Your threads live in `~/Library/Application Support/Orson Code` on a Mac and `~/.local/share/Orson Code` on Linux.
+Your threads live in `~/Library/Application Support/Orson Code` on a Mac, `~/.local/share/Orson Code` on Linux and `%APPDATA%\Orson Code` on Windows.
 
 To work on the interface in a browser, run `ORSON_DATA=/some/folder cargo run -p orson-engine --example bridge` next to `npm run dev`.
 
@@ -108,9 +121,9 @@ To work on the interface in a browser, run `ORSON_DATA=/some/folder cargo run -p
 
 | | |
 |---|---|
-| **macOS 12 or newer** | Everything. VMs need macOS 26 and Apple's `container` tool, or Docker. |
-| **Linux** | The engine is tested. Needs `bubblewrap` for the sandbox, and Docker or Podman for containers. |
-| **Windows** | Not yet: the sandbox and terminals are still missing. |
+| **macOS 12 or newer, Apple silicon** | Everything. VMs need macOS 26 and Apple's `container` tool, or Docker. |
+| **Linux, x64 and ARM** | Everything but the browser next to a thread. Ubuntu 22.04, Debian 12, Fedora, Arch and newer. Needs `bubblewrap` for the sandbox, and Docker or Podman for containers. The installer sees to `bubblewrap`. |
+| **Windows 10 and 11, x64** | Everything but the browser next to a thread. The sandbox keeps agents from changing your files, but not from reading them, and agents working at the same time can change each other's copies. Git Bash doesn't start in it, so agents use PowerShell. Containers need Docker. |
 
 ## Licenses
 

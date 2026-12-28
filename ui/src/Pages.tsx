@@ -90,7 +90,7 @@ export function Agents() {
         {m.local.ollama === "missing" && !m.local.models.length && <li className="item t2">Orson runs them with Ollama, which isn’t installed yet.</li>}<Models m={m} /></ul></section>
       <section className="block"><header><h2>Protection</h2></header><ul className="card">
         <li className="item"><Face big icon="shield" dim={!m.sandbox.ready} /><span className="who-is"><b>Sandbox</b><em className="cut">Agents write only to their own copy</em></span><span className={m.sandbox.ready ? "t3" : "live"}>{m.sandbox.ready ? "On" : "Off"}</span></li>
-        {!m.sandbox.ready && <li className="why sel">{m.sandbox.reason}</li>}
+        {(!m.sandbox.ready || m.sandbox.limits) && <li className="why sel">{m.sandbox.ready ? m.sandbox.limits : m.sandbox.reason}</li>}
         <li className="item"><Face big icon="box" dim={!m.vm.ready} /><span className="who-is"><b>{m.vm.ready && !m.vm.isVm ? "Containers" : "Linux VMs"}</b><em className="cut">For tests and risky commands</em></span>{m.vm.ready ? <span className="t3">Ready</span> : m.vm.fix ? <Fixer tool="vm" fix={m.vm.fix} /> : null}</li>
         {!m.vm.ready && <li className="why sel">{m.vm.reason}</li>}</ul></section></>}
   </Page>;
@@ -99,6 +99,7 @@ export function Agents() {
 // ---- A project
 
 export function ProjectPage({ p }: { p: Project }) {
+  const limits = use((s) => s.machine?.sandbox.limits);
   const rows = use((s) => s.standings[p.id]), vm = use((s) => s.machine?.vm), threads = use((s) => s.threads);
   const [git, setGit] = useState<Checkout | null>(null);
   useEffect(() => { void loadStandings(p.id); setGit(null); call<Checkout>("checkout", { project: p.id }).then(setGit, () => {}); }, [p.id]);
@@ -114,7 +115,8 @@ export function ProjectPage({ p }: { p: Project }) {
       <Setting title="Where" hint={`A ${place} is a clean Linux machine that’s deleted afterwards.${vm && !vm.ready ? ` ${vm.reason}.` : ""}`}><Segs label="Where tests run" value={p.checkIn ?? (vm?.ready ? "vm" : "host")} options={[["vm", `Linux ${place}`, !vm?.ready], ["host", `This ${computer}`]]} onPick={(checkIn) => edit({ checkIn })} /></Setting>
       <Setting title="Tries" hint="How often an agent may try before it asks you."><Segs label="Tries" value={p.tries} options={[1, 2, 3, 5].map((x) => [x, String(x)])} onPick={(tries) => edit({ tries })} /></Setting></Block>
     <Block title="Browser"><Setting title="Start command" hint="Starts your project so you can look at it next to a thread. Empty means Orson works it out."><Field label="Start command" placeholder="Automatic" value={p.serveCmd ?? ""} onSave={(serveCmd) => edit({ serveCmd })} /></Setting></Block>
-    <Block title="Privacy"><Setting title="Folders agents may also read" hint="Agents can’t see your other projects or documents. If this one needs something from another folder, add it here, with commas in between."><Field label="Folders agents may also read" placeholder="None" value={p.reads.join(", ")} onSave={(v) => edit({ reads: v.split(",").map((x) => x.trim()).filter(Boolean) })} /></Setting></Block>
+    {limits ? <Block title="Privacy"><p className="t3" style={{ margin: "4px 2px 0" }}>{limits}</p></Block> :
+    <Block title="Privacy"><Setting title="Folders agents may also read" hint="Agents can’t see your other projects or documents. If this one needs something from another folder, add it here, with commas in between."><Field label="Folders agents may also read" placeholder="None" value={p.reads.join(", ")} onSave={(v) => edit({ reads: v.split(",").map((x) => x.trim()).filter(Boolean) })} /></Setting></Block>}
     <Block title="New copies"><Setting title="Setup" hint="Runs once in each thread’s copy."><Field label="Setup command" placeholder="None" value={p.setupCmd} onSave={(setupCmd) => edit({ setupCmd })} /></Setting>
       <Setting title={`${place === "VM" ? "VM" : "Container"} image`} hint="Has to include what your tests need."><Field label="VM image" value={p.vmImage} onSave={(vmImage) => edit({ vmImage })} /></Setting>
       <Setting title={`${place === "VM" ? "VM" : "Container"} setup`} hint={`Runs before the tests in each new ${place}.`}><Field label="VM setup" placeholder="None" value={p.vmSetup} onSave={(vmSetup) => edit({ vmSetup })} /></Setting></Block>

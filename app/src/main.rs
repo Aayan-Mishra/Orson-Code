@@ -33,7 +33,10 @@ async fn call(call: Value, engine: State<'_, Arc<Engine>>) -> Result<Value, Stri
 /// What Orson is built from, and the thanks its makers are owed.
 #[tauri::command]
 fn licenses(app: AppHandle) -> Result<(), String> {
-    let file = app.path().resource_dir().map_err(|e| e.to_string())?.join("THIRD-PARTY.txt");
+    let name = "THIRD-PARTY.txt";
+    // On Linux it's next to the program, unless it came as a package.
+    let beside = std::env::current_exe().ok().map(|p| p.with_file_name(name)).filter(|p| p.is_file());
+    let file = match beside { Some(f) => f, None => app.path().resource_dir().map_err(|e| e.to_string())?.join(name) };
     app.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
@@ -128,11 +131,30 @@ fn open_window(app: &AppHandle, theme: Theme, look: Look) -> tauri::Result<()> {
     Ok(())
 }
 
+/// What the engine starts for work of its own. This program can do it all, except that on Windows
+/// one with a window can't be talked to from a terminal. The `orson` command next to it can.
+fn helper() -> std::io::Result<std::path::PathBuf> {
+    let me = std::env::current_exe()?;
+    Ok(Some(me.with_file_name("orson.exe")).filter(|p| cfg!(windows) && p.is_file()).unwrap_or(me))
+}
+
+/// WebKit draws with the graphics card, and some versions show nothing at all where that doesn't
+/// work: without one, as in many virtual machines, and with NVIDIA's own driver. It has a simpler way.
+#[cfg(target_os = "linux")]
+fn draw_simply_if_needed() {
+    let chosen = ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE"].iter().any(|k| std::env::var_os(k).is_some());
+    let card = std::fs::read_dir("/dev/dri").is_ok_and(|d| d.flatten().any(|f| f.file_name().to_string_lossy().starts_with("renderD")));
+    // SAFETY: called once at startup, before any other thread exists.
+    if !chosen && (!card || std::path::Path::new("/proc/driver/nvidia/version").exists()) { unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") }; }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = orson::helper(&args) { std::process::exit(code); }
-    // Has to come before anything starts a thread.
+    // Both have to come before anything starts a thread.
     orson::proc::load_shell_env();
+    #[cfg(target_os = "linux")]
+    draw_simply_if_needed();
 
     let builder = tauri::Builder::default();
     // macOS may end the page's process to free memory. The engine still has everything, so just load it again.
@@ -154,7 +176,7 @@ fn main() {
             }
             let guests = link::Guests::default();
             let (push, too) = (push_to(handle.clone()), guests.clone());
-            let started = std::env::current_exe().map_err(|e| e.to_string()).and_then(|me| Engine::start(data.clone(), me, Arc::new(move |p| { too.tell(&p); push(p); })));
+            let started = helper().map_err(|e| e.to_string()).and_then(|me| Engine::start(data.clone(), me, Arc::new(move |p| { too.tell(&p); push(p); })));
             let engine = match started {
                 Ok(e) => e,
                 Err(why) => { app.dialog().message(why).title("Orson Code can't open").kind(MessageDialogKind::Error).blocking_show(); std::process::exit(1); }

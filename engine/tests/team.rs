@@ -1,4 +1,5 @@
 //! Agents working together. The scripts stand in for agents: they read what Orson tells them and act on it.
+#![cfg(unix)]
 mod common;
 use common::*;
 use orson::types::*;
@@ -178,7 +179,7 @@ fn stopping_a_team_stops_everyone_and_keeps_the_work_so_far() {
     let t = a.settle(&id);
     assert_eq!((t.turns[0].outcome, states(&t)), (Some(Outcome::Stopped), vec![PartState::Joined, PartState::Stopped, PartState::Stopped]));
     assert_eq!(paths(&t.files), ["pid.txt", "quick.txt", "slow.txt"]);
-    if cfg!(target_os = "macos") { a.until("its background process dies", || !orson::proc::alive(pid)); }
+    if cfg!(target_os = "macos") { a.until("its background process dies", || !orson::os::alive(pid)); }
     a.until("everyone has stopped", || a.engine.busy() == 0);
     assert_eq!(part(&a, &t, 2).turns.len(), 0, "the one still waiting never starts");
 

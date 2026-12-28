@@ -1,4 +1,5 @@
 //! The real program, in a project of its own, with shell scripts for agents.
+#![cfg(unix)]
 
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 use std::io::{Read, Write};
@@ -174,6 +175,8 @@ fn a_conversation_moves_to_the_app_when_it_opens() {
     let data = p.root.join("data");
     let start = Instant::now();
     while link::make_room(&data, false) > 0 { assert!(start.elapsed() < Duration::from_secs(10)); std::thread::sleep(Duration::from_millis(50)); }
+    // On a busy computer the app takes a while. The command mustn't start its own again before that.
+    std::thread::sleep(Duration::from_secs(8));
     let guests = link::Guests::default();
     let to = guests.clone();
     let app = Engine::start(data.clone(), ME.into(), Arc::new(move |x| to.tell(&x))).unwrap();

@@ -1,0 +1,12 @@
+node_modules
+target
+dist
+app/gen
+release
+playground
+.claude
+.DS_Store
+*.tsbuildinfo
+# The home page and the design files aren't public.
+/site
+/design

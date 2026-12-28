@@ -1,0 +1,25 @@
+[package]
+name = "orson-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "orson"
+
+[[bin]]
+name = "orson-helper"
+path = "src/bin/helper.rs"
+
+[dependencies]
+getrandom = "0.4"
+libc = "0.2"
+portable-pty = "0.9"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+libc = "0.2"
+tempfile = "3"

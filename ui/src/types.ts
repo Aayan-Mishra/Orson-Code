@@ -1,0 +1,55 @@
+// Mirrors engine/src/types.rs.
+export interface Project { id: string; name: string; path: string; checkCmd: string; setupCmd: string; vmImage: string; vmSetup: string; checkIn: "host" | "vm" | null; tries: number; /** Null if Orson guesses. */ serveCmd: string | null; /** Folders its agents may read besides the project. */ reads: string[]; createdAt: number }
+export type Access = "read" | "write" | "full";
+export type Place = "worktree" | "here";
+export type Status = "idle" | "queued" | "setup" | "planning" | "team" | "working" | "checking";
+export interface Check { cmd: string; runIn: "host" | "vm"; tries: number }
+export interface Segment { phase: "setup" | "plan" | "team" | "work" | "check"; attempt: number; start: number; end: number | null; ok: boolean | null }
+export interface FileStat { path: string; status: string; added: number; removed: number }
+export interface Turn {
+  n: number; prompt: string; agent: string; agentName: string; model: string; access: Access; startedAt: number; endedAt: number | null;
+  outcome: "done" | "stopped" | "error" | null; error: string | null; attempts: number; passed: boolean | null; before: string | null; after: string | null;
+  files: FileStat[]; segments: Segment[]; undone: boolean; tokens: number; cost: number;
+  from: Sender | null; parts: Part[]; /** Set if Orson chose the agent. */ auto: { task: Task; why: string } | null;
+}
+export interface Part { id: string; job: string; needs: number[]; state: "waiting" | "working" | "joined" | "stopped" | "failed"; error: string | null; handled: number; clashes: number; clashing: string[] }
+export type Task = "question" | "docs" | "fix" | "interface" | "tests" | "refactor" | "feature";
+/** Who Auto would give a kind of task to. `rule` means the user said so. */
+export interface Picked { task: Task; agent: string; agentName: string; model: string; why: string; rule: boolean }
+export interface Member { agent: string; model: string }
+export interface Sender { name: string; thread: string | null; wantsAnswer: boolean }
+export interface Message { text: string; agent: string; model: string; access: Access; team?: Member[]; from?: Sender | null }
+export interface Thread {
+  id: string; projectId: string; title: string; agent: string; agentName: string; model: string; access: Access; place: Place; check: Check; base: string; baseBranch: string;
+  ready: boolean; status: Status; turns: Turn[]; queue: Message[]; files: FileStat[]; flags: string[]; commit: string | null; applied: string | null;
+  branch: string | null; branched: string | null; pushed: boolean; prUrl: string | null; team: Member[]; /** Whether the last message left the choice of agent to Orson. */ auto: boolean; partOf: string | null; joins: [string, string][];
+  createdAt: number; updatedAt: number; seenAt: number; archived: boolean;
+}
+export interface Event { id: number; threadId: string; turn: number; at: number; kind: "user" | "text" | "tool" | "vm" | "check" | "retry" | "error" | "note" | "peer" | "join"; title: string | null; body: string; ok: boolean | null }
+export type Need = "install" | "signIn" | "update" | "start";
+/** Without a command, the page says what to do. */
+export interface Fix { need: Need; command: string | null; page: string | null }
+/** Being set up in the terminal `term`, or what went wrong with it. */
+export interface Setup { tool: string; need: Need; term: string; running: boolean; error: string | null }
+export interface AgentInfo { id: string; name: string; ready: boolean; reason: string | null; version: string | null; models: string[]; fix: Fix | null }
+export type Look = "graphite" | "midnight" | "pine" | "ember" | "dusk" | "contrast";
+export interface Settings { theme: "system" | "dark" | "light"; look: Look; wrap: boolean; agent: Member | null; auto: Partial<Record<Task, Member>>; access: Access; atOnce: number | null; tellDone: boolean; tellStuck: boolean }
+export interface Room { suits: number; most: number }
+export interface Notice { thread: string; news: "done" | "failing" | "error"; project: string; title: string; body: string }
+export interface LocalInfo {
+  ollama: "running" | "stopped" | "missing"; memory: number; models: { id: string; server: string; bytes: number; fits: boolean }[];
+  catalog: { tag: string; note: string; bytes: number; fits: boolean; pull: { done: number; total: number; error: string | null } | null }[];
+}
+export interface Machine { agents: AgentInfo[]; vm: { ready: boolean; isVm: boolean; name: string | null; reason: string | null; fix: Fix | null }; local: LocalInfo; sandbox: { ready: boolean; reason: string | null } }
+export interface Standing { agent: string; agentName: string; model: string; checked: number; passed: number; firstTry: number; medianMs: number | null }
+export interface Site { port: number; program: string; folder: string; own: boolean }
+/** What's running, what would start this thread's project, and whether that's on. */
+export interface Sites { running: Site[]; start: string; on: boolean }
+export interface Checkout { branch: string; dirty: boolean; remote: boolean }
+export type Push =
+  | { type: "project"; project: Project } | { type: "thread"; thread: Thread } | { type: "threadDeleted"; id: string }
+  | { type: "event"; event: Event } | { type: "delta"; threadId: string; text: string } | { type: "machine"; machine: Machine }
+  | { type: "term"; id: string; data: string } | { type: "termClosed"; id: string }
+  | { type: "settings"; settings: Settings } | { type: "setups"; setups: Setup[] } | { type: "notice"; notice: Notice };
+/** What it takes to run an agent Orson doesn't know. `{prompt}` and `{model}` in the command are filled in. */
+export interface Custom { id: string; name: string; command: string[]; models?: string[]; acp?: boolean; folders?: string[]; install?: string; login?: string }

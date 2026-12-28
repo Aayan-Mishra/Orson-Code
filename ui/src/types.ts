@@ -46,6 +46,12 @@ export interface Site { port: number; program: string; folder: string; own: bool
 /** What's running, what would start this thread's project, and whether that's on. */
 export interface Sites { running: Site[]; start: string; on: boolean }
 export interface Checkout { branch: string; dirty: boolean; remote: boolean }
+/** Without a name, `head` means the user's folder isn't on a branch. */
+export interface Ref { kind: "head" | "branch" | "remote" | "tag"; name: string }
+export interface Commit { id: string; parents: string[]; at: number; author: string; subject: string; refs: Ref[] }
+/** Newest first. `head` is where the user's folder is. */
+export interface GitTree { commits: Commit[]; head: string | null; more: boolean }
+export interface Shown { message: string; diff: string; big: boolean }
 export type Push =
   | { type: "project"; project: Project } | { type: "thread"; thread: Thread } | { type: "threadDeleted"; id: string }
   | { type: "event"; event: Event } | { type: "delta"; threadId: string; text: string } | { type: "machine"; machine: Machine }

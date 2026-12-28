@@ -49,7 +49,7 @@ fn nothing_a_project_or_an_agent_plants_runs_outside_the_sandbox() {
     let (path, p) = a.repo(&[("answer.txt", "wrong\n"), ("package.json", "{\"scripts\":{}}"), (".gitattributes", "* diff=t merge=t\n")]);
     set(&path, &[("core.fsmonitor", format!("{t} fsmonitor")), ("core.pager", format!("{t} pager")), ("core.editor", format!("{t} editor")), ("core.sshCommand", format!("{t} ssh")), ("core.askPass", t.clone()), ("core.alternateRefsCommand", format!("{t} alternates")),
         ("diff.external", format!("{t} external")), ("diff.t.command", format!("{t} diff")), ("diff.t.textconv", format!("{t} textconv")), ("merge.t.driver", format!("{t} merge")), ("commit.gpgSign", "true".into()), ("gpg.program", format!("{t} gpg")), ("credential.helper", format!("!{t} credential")),
-        ("hook.t.event", "post-checkout".into()), ("hook.t.command", format!("{t} hook-from-settings")), ("remote.origin.receivepack", format!("{t} receivepack")), ("trailer.t.command", format!("{t} trailer")), ("gc.recentObjectsHook", format!("{t} gc")), ("gc.auto", "1".into()), ("submodule.recurse", "true".into()), ("push.recurseSubmodules", "on-demand".into())]);
+        ("hook.t.event", "post-checkout".into()), ("hook.t.command", format!("{t} hook-from-settings")), ("remote.origin.receivepack", format!("{t} receivepack")), ("trailer.t.command", format!("{t} trailer")), ("gc.recentObjectsHook", format!("{t} gc")), ("gc.auto", "1".into()), ("log.showSignature", "true".into()), ("submodule.recurse", "true".into()), ("push.recurseSubmodules", "on-demand".into())]);
     for hook in ["post-checkout", "pre-commit", "commit-msg", "post-commit", "pre-push", "reference-transaction", "post-index-change", "pre-auto-gc", "prepare-commit-msg"] { sh(&path, &format!("printf '#!/bin/sh\\nexec {t} hook-{hook}\\n' > .git/hooks/{hook}; chmod +x .git/hooks/{hook}")); }
     sh(&path, "git config --unset commit.gpgSign");
     ran();
@@ -66,6 +66,8 @@ fn nothing_a_project_or_an_agent_plants_runs_outside_the_sandbox() {
     a.call("undo", json!({ "thread": id, "turn": 3 })).unwrap();
     a.call("checkout", json!({ "project": p })).unwrap();
     a.call("files", json!({ "project": p })).unwrap();
+    let tree = a.call("tree", json!({ "project": p, "most": 50 })).unwrap();
+    for c in tree["commits"].as_array().unwrap() { a.call("show", json!({ "project": p, "commit": c["id"] })).unwrap(); }
     a.call("diff", json!({ "thread": id, "turn": null })).unwrap();
     a.call("apply", json!({ "thread": id })).unwrap();
     a.call("commit", json!({ "thread": id, "message": "Planted", "branch": "planted" })).unwrap();
@@ -120,6 +122,22 @@ fn nothing_a_project_or_an_agent_plants_runs_outside_the_sandbox() {
     a.send(&id, "solver", "again");
     assert!(a.settle(&id).turns[1].error.as_ref().is_some_and(|e| e.contains("filter.late.process")));
     a.call("delete", json!({ "thread": id })).unwrap();
+
+    // A project that says some of it is still missing, and which program to get that with.
+    let path = a.folder();
+    sh(&path, "git init -q -b main; echo one > a.txt; git add -A; git commit -qm one; b=$(git rev-parse HEAD:a.txt); echo two > a.txt; git commit -qam two; echo three > a.txt; git commit -qam three; rm -f .git/objects/$(echo $b | cut -c1-2)/$(echo $b | cut -c3-)");
+    let from = a.folder();
+    sh(&from, "git init -q --bare .");
+    set(&path, &[("core.repositoryFormatVersion", "1".into()), ("extensions.partialClone", "origin".into()), ("remote.origin.url", from.to_string_lossy().into()), ("remote.origin.promisor", "true".into()), ("remote.origin.uploadpack", format!("{t} uploadpack"))]);
+    sh(&path, "git diff HEAD~2 HEAD~1 || true");
+    assert_eq!(ran(), ["uploadpack"], "this trap works too");
+    let p = a.call("addProject", json!({ "path": path })).unwrap()["id"].as_str().unwrap().to_string();
+    let tree = a.call("tree", json!({ "project": p, "most": 50 })).unwrap();
+    for c in tree["commits"].as_array().unwrap() { let _ = a.call("show", json!({ "project": p, "commit": c["id"] })); }
+    sh(&path, "git reset -q --soft HEAD~2");
+    let id = a.start(&p, "solver", "go", no_check.clone());
+    a.settle(&id);
+    assert_eq!(ran(), [""; 0], "what's missing");
 
     // Settings that say the project is somewhere else.
     let path: PathBuf = a.folder();

@@ -330,6 +330,34 @@ pub struct Notice { pub thread: String, pub news: News, pub project: String, pub
 #[serde(rename_all = "camelCase")]
 pub struct Checkout { pub branch: String, pub dirty: bool, pub remote: bool }
 
+/// A project's commits, newest first and never before one that came after it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tree {
+    pub commits: Vec<Commit>,
+    /// Where the user's folder is.
+    pub head: Option<String>,
+    /// Older ones were left out.
+    pub more: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit { pub id: String, pub parents: Vec<String>, pub at: i64, pub author: String, pub subject: String, pub refs: Vec<Ref> }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RefKind {
+    /// The branch the user's folder is on. Without a name it isn't on one.
+    Head,
+    Branch, Remote, Tag,
+}
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ref { pub kind: RefKind, pub name: String }
+/// One commit in full. `diff` is empty if it's too much to show.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shown { pub message: String, pub diff: String, pub big: bool }
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Standing { pub agent: String, pub agent_name: String, pub model: String, pub checked: u32, pub passed: u32, pub first_try: u32, pub median_ms: Option<i64> }

@@ -12,6 +12,7 @@ coding agents you already have, alone or as a team.
 - **Failures go back to the agent.** You hear about it when the tests pass, or when they still don't.
 - **A browser next to every thread.** Start what the agent made, look at it at phone, tablet or desktop size, and follow links without leaving Orson. Only on a Mac so far; elsewhere links open in your own browser.
 - **Six themes**, each in light and dark.
+- **The project's Git tree.** Every branch, merge and tag as lines you can follow, next to a thread or on a page of its own. Click a commit to see what it changed.
 - **A command for the terminal.** `orson` does the same without a window, with the same threads.
 
 ## In the terminal

@@ -3,11 +3,11 @@ import { flushSync } from "react-dom";
 import { call, hasPages, inApp, inTurn, openUrl, pages, pickFolder, subscribe } from "./api.ts";
 import type { AgentInfo, Event, Fix, Machine, Member, Message, Need, Project, Push, Room, Settings, Setup, Standing, Thread } from "./types.ts";
 
-export type View = { kind: "new" } | { kind: "thread"; id: string } | { kind: "agents" } | { kind: "project"; id: string } | { kind: "settings" };
+export type View = { kind: "new" } | { kind: "thread"; id: string } | { kind: "agents" } | { kind: "project"; id: string } | { kind: "tree"; id: string } | { kind: "settings" };
 /** What's open on top of the view. */
 export type Over = { kind: "search" } | { kind: "ship"; id: string } | { kind: "commit"; id: string; push: boolean } | { kind: "setup"; tool: string; need: Need } | { kind: "custom" } | { kind: "rename"; id: string }
   | { kind: "sure"; title: string; text: string; yes: string; run: () => Promise<unknown> };
-export interface Panel { open: boolean; tab: "changes" | "terminal" | "browser"; /** Which message's changes, or all of them. */ turn: number | null; /** Which part of a team's work. */ part: string | null; /** A file to go to once its changes are there. */ file: string | null }
+export interface Panel { open: boolean; tab: "changes" | "terminal" | "browser" | "tree"; /** Which message's changes, or all of them. */ turn: number | null; /** Which part of a team's work. */ part: string | null; /** A file to go to once its changes are there. */ file: string | null }
 /** What Orson's browser shows next to a thread. Without a width it's as wide as there is room. */
 export interface Tab { url: string; wide: number | null }
 interface State {
@@ -112,7 +112,7 @@ export function go(view: View) {
   const same = view.kind === "thread" && state.view.kind === "thread" && state.view.id === view.id;
   set({ view, over: null, ...(!same && { panel: { ...state.panel, turn: null, part: null } }), ...(slim.matches && { side: false }) });
   watching();
-  if (view.kind === "project") chooseProject(view.id);
+  if (view.kind === "project" || view.kind === "tree") chooseProject(view.id);
   if (view.kind !== "thread") return;
   const t = state.threads[view.id];
   if (t) chooseProject(t.projectId);

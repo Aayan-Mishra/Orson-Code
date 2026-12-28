@@ -7,6 +7,7 @@ import { Agents, NewThread, ProjectPage, SettingsPage } from "./Pages.tsx";
 import { Side, key } from "./Side.tsx";
 import { busy, get, go, hush, keep, openProject, set, setPanel, setSide, showTab, start, saved, stop, uncover, use, widen } from "./store.ts";
 import { ThreadView } from "./Thread.tsx";
+import { TreePage } from "./Tree.tsx";
 import { Welcome } from "./Welcome.tsx";
 import "./style.css";
 import "./looks.css";
@@ -24,6 +25,7 @@ function View() {
   if (view.kind === "settings") return <SettingsPage />;
   if (view.kind === "thread" && threads[view.id]) return <ThreadView key={view.id} t={threads[view.id]!} />;
   if (view.kind === "project" && projects[view.id]) return <ProjectPage key={view.id} p={projects[view.id]!} />;
+  if (view.kind === "tree" && projects[view.id]) return <TreePage key={view.id} p={projects[view.id]!} />;
   return <NewThread />;
 }
 function App() {

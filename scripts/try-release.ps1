@@ -2,13 +2,15 @@
 # GitHub's machines: it really installs things. Pictures of the app end up in seen/.
 param([string]$Release)
 $ErrorActionPreference = 'Stop'
+# The reason ends up on the run's own page, which anyone can read without signing in.
+trap { Write-Host "::error::$step $_ (line $($_.InvocationInfo.ScriptLineNumber)) $(("$last" -replace '\r?\n', ' | '))"; exit 1 }
 Set-Location (Split-Path $PSScriptRoot)
 $source = (Resolve-Path $Release).Path
 $version = (Select-String -Path "$source\latest.txt" -Pattern '^version=(.*)$').Matches[0].Groups[1].Value
 $app = "$env:LOCALAPPDATA\Programs\Orson Code"; $orson = "$app\orson.exe"
-function Step($s) { Write-Host "`n== $s" }
+function Step($s) { $script:step = "${s}:"; $script:last = ''; Write-Host "`n== $s" }
 function Must($what, [bool]$so) { if (-not $so) { throw "Not so: $what" }; Write-Host "ok: $what" }
-function Install { $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 @args | Out-String; $script:code = $LASTEXITCODE; Write-Host $o; $o }
+function Install { $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File install.ps1 @args | Out-String; $script:code = $LASTEXITCODE; $script:last = $o; Write-Host $o; $o }
 Step 'Only looking'
 $null = Install -Check -From $source; Must 'it only looked' ($code -eq 0 -and -not (Test-Path $app))
 Step 'Installing'
@@ -21,7 +23,7 @@ $env:ORSON_FROM = $source
 Get-Content -Raw install.ps1 | Invoke-Expression
 Must 'this window goes on, as it was' (-not (Get-Command Install-OrsonCode -ErrorAction SilentlyContinue) -and -not (Test-Path Variable:\orsonCode) -and $ErrorActionPreference -eq 'Stop')
 Step 'From Git Bash'
-$o = & 'C:\Program Files\Git\bin\bash.exe' -c "./install.sh --check --from '$($source -replace '\\', '/')'" | Out-String; Write-Host $o
+$o = & 'C:\Program Files\Git\bin\bash.exe' -c "./install.sh --check --from '$($source -replace '\\', '/')'" | Out-String; $last = "code $LASTEXITCODE, $o"; Write-Host $o
 Must 'it hands over' ($o -match 'This PC' -and $o -match 'only a look')
 Step 'Over an older version that is open'
 Set-Content "$app\VERSION" '0.0.1'

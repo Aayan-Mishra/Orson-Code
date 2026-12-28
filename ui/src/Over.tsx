@@ -10,22 +10,23 @@ const close = () => set({ over: null });
 interface Hit { id: string; mark: ReactNode; name: string; where: string; end: ReactNode; run: () => void }
 const Head = ({ title, onClose = close }: { title: string; onClose?: () => void }) => <header><h1>{title}</h1><Tap icon="x" label="Close" onClick={onClose} /></header>;
 
+type Action = [icon: string, name: string, key: string, run: () => void];
 function Search() {
-  const threads = use((s) => s.threads), projects = use((s) => s.projects);
+  const threads = use((s) => s.threads), projects = use((s) => s.projects), tree = use((s) => s.project ? s.projects[s.project] : undefined);
   const [find, setFind] = useState(""), [at, setAt] = useState(0);
   const list = useRef<HTMLDivElement>(null);
   const q = find.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean);
   const groups = useMemo(() => {
     const hit = (...t: string[]) => words.every((w) => t.join(" ").toLowerCase().includes(w));
     const mine = Object.values(threads).filter((t) => !t.partOf && (q ? hit(t.title, projects[t.projectId]?.name ?? "", t.agentName) || t.turns.some((x) => hit(x.prompt)) : !t.archived)).sort((a, b) => since(b) - since(a));
-    const actions: [string, string, string, () => void][] = [["square-pen", "New thread", key("N"), () => go({ kind: "new" })], ["folder-open", "Open a project", key("O"), () => { close(); void openProject(); }], ["blocks", "Agents and local models", "", () => go({ kind: "agents" })], ["settings", "Settings", key(","), () => go({ kind: "settings" })]];
+    const actions: Action[] = [["square-pen", "New thread", key("N"), () => go({ kind: "new" })], ["folder-open", "Open a project", key("O"), () => { close(); void openProject(); }], ...(tree ? [["git-merge", `Git tree of ${tree.name}`, "", () => go({ kind: "tree", id: tree.id })] satisfies Action] : []), ["blocks", "Agents and local models", "", () => go({ kind: "agents" })], ["settings", "Settings", key(","), () => go({ kind: "settings" })]];
     const all: { name: string; rows: Hit[] }[] = [
       { name: q ? "Threads" : "Recent threads", rows: mine.slice(0, q ? 12 : 5).map((t) => ({ id: t.id, mark: t.team.length ? <Icon name="users" size={15} /> : <Logo agent={t.agent} />, name: t.title, where: `${projects[t.projectId]?.name ?? ""}${t.archived ? ", archived" : ""}`, end: <End t={t} />, run: () => go({ kind: "thread", id: t.id }) })) },
       { name: "Projects", rows: Object.values(projects).filter((p) => hit(p.name, p.path)).map((p) => ({ id: p.id, mark: <Icon name="folder" size={15} />, name: p.name, where: tilde(p.path), end: null, run: () => go({ kind: "project", id: p.id }) })) },
       { name: "Actions", rows: actions.filter((a) => hit(a[1])).map(([icon, name, k, run]) => ({ id: name, mark: <Icon name={icon} size={15} />, name, where: "", end: k && <span className="small t3">{k}</span>, run })) },
     ];
     return all.filter((g) => g.rows.length);
-  }, [threads, projects, q]);
+  }, [threads, projects, tree, q]);
   const rows = groups.flatMap((g) => g.rows), now = rows[Math.min(at, rows.length - 1)];
   useEffect(() => { list.current?.querySelector("[aria-selected=true]")?.scrollIntoView({ block: "nearest" }); }, [at, q]);
   return <Sheet label="Search" width={580} onClose={close}>

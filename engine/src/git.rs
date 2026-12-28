@@ -1,8 +1,8 @@
 //! Git, for worktrees, snapshots and getting work back to the user.
 
 use crate::{Hold, os};
-use crate::types::FileStat;
-use std::collections::HashMap;
+use crate::types::{Commit, FileStat, Ref, RefKind, Shown, Tree};
+use std::collections::{BinaryHeap, HashMap};
 use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -41,6 +41,7 @@ fn instead(key: &str) -> Option<&'static str> {
         ("merge", "driver") => "git merge-file --marker-size=%L %A %O %B",
         ("gpg", "program") => if key.starts_with("gpg.ssh.") { "ssh-keygen" } else if key.starts_with("gpg.x509.") { "gpgsm" } else { "gpg" },
         ("submodule", "update") => "none",
+        ("remote", "uploadpack") => "git-upload-pack",
         ("lfs", _) if key.starts_with("lfs.customtransfer.") => "false",
         ("lfs", "clean" | "smudge") => "cat",
         ("http", "sslverify") => "true",
@@ -96,6 +97,7 @@ pub fn vet(path: &Path) -> Res<()> {
     settings(path, &[])?.1.map_or(Ok(()), Err)
 }
 
+const SERVERS: &str = "https:http:ssh";
 fn no_git(e: std::io::Error) -> String { if e.kind() == std::io::ErrorKind::NotFound { "Git isn't installed".into() } else { e.to_string() } }
 fn git_out(cwd: &Path, args: &[&str], env: &[(&str, &OsStr)], input: Option<&[u8]>) -> Res<std::process::Output> {
     let (safe, no) = settings(cwd, env)?;
@@ -103,7 +105,9 @@ fn git_out(cwd: &Path, args: &[&str], env: &[(&str, &OsStr)], input: Option<&[u8
     if let Some(no) = no && args.iter().any(|a| ["add", "apply", "commit", "status", "checkout-index", "update-index"].contains(a)) { return Err(no); }
     let mut c = Command::new("git");
     for k in FROM_A_HOOK { c.env_remove(k); }
-    c.args(args).current_dir(cwd).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").envs(safe).envs(env.iter().copied());
+    // Git fetches what a project says is missing, even just to look at it. A project may say to get it
+    // from a folder, and then that folder's side runs here too. Only servers are fine.
+    c.args(args).current_dir(cwd).env("GIT_TERMINAL_PROMPT", "0").env("GIT_OPTIONAL_LOCKS", "0").env("GIT_ALLOW_PROTOCOL", SERVERS).envs(safe).envs(env.iter().copied());
     os::quiet(&mut c).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().map_err(no_git)?;
     let mut stdin = child.stdin.take().unwrap();
@@ -335,7 +339,7 @@ pub fn tree_of(project: &Path, commit: &str) -> Res<String> { line(project, &["r
 fn remote(cwd: &Path, argv: &[&str]) -> Res<String> {
     let argv: Vec<String> = argv.iter().map(|s| s.to_string()).collect();
     let mut env = settings(cwd, &[])?.0;
-    env.extend([("GIT_TERMINAL_PROMPT", "0"), ("GH_PROMPT_DISABLED", "1"), ("GIT_ALLOW_PROTOCOL", "https:http:ssh")].map(|(k, v)| (k.to_string(), v.to_string())));
+    env.extend([("GIT_TERMINAL_PROMPT", "0"), ("GH_PROMPT_DISABLED", "1"), ("GIT_ALLOW_PROTOCOL", SERVERS)].map(|(k, v)| (k.to_string(), v.to_string())));
     let r = crate::proc::run(crate::proc::Run { env, ..crate::proc::Run::new(&argv, cwd, std::time::Duration::from_secs(120)) });
     if r.ok() { return Ok(r.text.trim().into()); }
     Err(if r.missing { format!("{} isn't installed", argv[0]) } else if r.timed_out { "Took longer than 2 minutes".into() } else { crate::proc::tail(r.text.trim(), 1_500).to_string() })
@@ -379,6 +383,80 @@ pub fn stats(project: &Path, from: &str, to: &str) -> Res<Vec<FileStat>> {
         let (added, removed, path) = (p.next()?, p.next()?, p.next()?);
         Some(FileStat { path: path.into(), status: status.get(path).unwrap_or(&"M").to_string(), added: added.parse().unwrap_or(0), removed: removed.parse().unwrap_or(0) })
     }).collect())
+}
+
+// ---- The tree of commits
+
+/// Unlike `log`, `rev-list` takes no settings from the project, which could have it run a program.
+/// Orson's own snapshots aren't in here: they're neither branches nor tags.
+pub fn tree(project: &Path, most: usize) -> Res<Tree> {
+    let on = line(project, &["symbolic-ref", "--quiet", "HEAD"]).ok();
+    let head = head(project).ok();
+    let mut refs: HashMap<String, Vec<Ref>> = HashMap::new();
+    // A tag can point at a note about it, and that one at the commit.
+    for l in git(project, &["for-each-ref", "--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)", "refs/heads", "refs/remotes", "refs/tags"])?.lines() {
+        let [name, id, inner, points] = l.split('\0').collect::<Vec<_>>()[..] else { continue };
+        // What a remote calls its main branch, which is listed by its own name too.
+        if name.starts_with("refs/remotes/") && !points.is_empty() { continue; }
+        let (kind, name) = if let Some(n) = name.strip_prefix("refs/heads/") { (if on.as_deref() == Some(name) { RefKind::Head } else { RefKind::Branch }, n) }
+            else if let Some(n) = name.strip_prefix("refs/remotes/") { (RefKind::Remote, n) } else { (RefKind::Tag, name.trim_start_matches("refs/tags/")) };
+        refs.entry(if inner.is_empty() { id } else { inner }.into()).or_default().push(Ref { kind, name: name.into() });
+    }
+    let Some(h) = &head else { if refs.is_empty() { return Ok(Tree::default()) } else { return list(project, most, None, refs) } };
+    // In between branches, as after checking out a tag.
+    if on.is_none() { refs.entry(h.clone()).or_default().push(Ref { kind: RefKind::Head, name: String::new() }); }
+    list(project, most, head, refs)
+}
+fn list(project: &Path, most: usize, head: Option<String>, mut refs: HashMap<String, Vec<Ref>>) -> Res<Tree> {
+    let count = format!("--max-count={}", most + 1);
+    let mut args = vec!["rev-list", &count, "--encoding=UTF-8", "--format=%P%x00%ct%x00%an%x00%s", "--branches", "--remotes", "--tags"];
+    if head.is_some() { args.push("HEAD"); }
+    let out = git(project, &args)?;
+    let (mut commits, mut id) = (vec![], None);
+    // First the commit's name on a line of its own, then what was asked for.
+    for l in out.split('\n') {
+        let Some(name) = id.take() else { id = l.strip_prefix("commit ").map(String::from); continue };
+        let mut p = l.splitn(4, '\0');
+        let (Some(parents), Some(at), Some(author), Some(subject)) = (p.next(), p.next(), p.next(), p.next()) else { continue };
+        let mut refs = refs.remove(&name).unwrap_or_default();
+        refs.sort();
+        commits.push(Commit { id: name, parents: parents.split(' ').filter(|p| !p.is_empty()).map(String::from).collect(), at: at.parse::<i64>().unwrap_or(0) * 1000, author: author.into(), subject: subject.into(), refs });
+    }
+    let more = commits.len() > most;
+    commits.truncate(most);
+    Ok(Tree { commits: in_order(commits), head, more })
+}
+/// Git goes by date here, since anything else makes it read a big project's whole history first. A
+/// computer with its clock wrong can then put a commit before the ones that build on it.
+fn in_order(commits: Vec<Commit>) -> Vec<Commit> {
+    let at: HashMap<String, usize> = commits.iter().enumerate().map(|(i, c)| (c.id.clone(), i)).collect();
+    let mut children = vec![0; commits.len()];
+    for p in commits.iter().flat_map(|c| &c.parents).filter_map(|p| at.get(p)) { children[*p] += 1; }
+    // As close to the order they came in as it gets.
+    let mut free: BinaryHeap<_> = children.iter().enumerate().filter(|(_, n)| **n == 0).map(|(i, _)| std::cmp::Reverse(i)).collect();
+    let mut from: Vec<_> = commits.into_iter().map(Some).collect();
+    let mut out = Vec::with_capacity(from.len());
+    while let Some(std::cmp::Reverse(i)) = free.pop() {
+        let Some(c) = from[i].take() else { continue };
+        for p in c.parents.iter().filter_map(|p| at.get(p)) { children[*p] -= 1; if children[*p] == 0 { free.push(std::cmp::Reverse(*p)); } }
+        out.push(c);
+    }
+    out
+}
+/// More than this takes the window seconds to draw, and nobody reads it there.
+const MOST_DIFF: usize = 3_000_000;
+/// What a commit says and changed. A merge is compared with the branch it went into.
+pub fn show(project: &Path, commit: &str) -> Res<Shown> {
+    if !(commit.len() == 40 || commit.len() == 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("That isn't a commit".into()); }
+    let out = git(project, &["rev-list", "--max-count=1", "--encoding=UTF-8", "--format=%P%n%B", commit])?;
+    let mut l = out.splitn(3, '\n').skip(1);
+    let parent = l.next().unwrap_or_default().split(' ').next().unwrap_or_default().to_string();
+    let message = l.next().unwrap_or_default().trim().to_string();
+    // The first one is compared with nothing.
+    let before = if parent.is_empty() { line(project, &["hash-object", "-t", "tree", "--stdin"])? } else { parent };
+    let diff = diff(project, &before, commit)?;
+    let big = diff.len() > MOST_DIFF;
+    Ok(Shown { message, diff: if big { String::new() } else { diff }, big })
 }
 
 /// Put changes in the user's checkout, staged. All or nothing.
@@ -449,6 +527,72 @@ pub fn serves(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A commit at a time of its own, so the order doesn't depend on how fast this runs.
+    fn commit(at: &Path, when: i64, what: &str, more: &[&str]) -> String {
+        let date = format!("{when} +0000");
+        let env = [("GIT_COMMITTER_DATE", OsStr::new(&date)), ("GIT_AUTHOR_DATE", OsStr::new(&date))];
+        git_raw(at, &[&["-c", "user.name=Søren Test", "-c", "user.email=test@example.invalid"], more, &["-m", what]].concat(), &env, None).unwrap();
+        head(at).unwrap()
+    }
+    const EMPTY: [&str; 3] = ["commit", "-q", "--allow-empty"];
+    #[test]
+    fn the_tree_has_every_branch_and_tag() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path();
+        git(p, &["init", "-q", "-b", "main"]).unwrap();
+        assert!(tree(p, 10).unwrap().commits.is_empty(), "nothing in it yet");
+        let day = 1_700_000_000;
+        std::fs::write(p.join("a.txt"), "one\n").unwrap();
+        git(p, &["add", "a.txt"]).unwrap();
+        let first = commit(p, day, "First: \"quotes\" & <b>tags</b> ☂", &["commit", "-q"]);
+        git(p, &["switch", "-q", "-c", "feature/x"]).unwrap();
+        std::fs::write(p.join("b.txt"), "two\n").unwrap();
+        git(p, &["add", "b.txt"]).unwrap();
+        let side = commit(p, day + 10, "On the side", &["commit", "-q"]);
+        git(p, &["switch", "-q", "main"]).unwrap();
+        let second = commit(p, day + 20, "Second\n\nWith more to say.\nAnd more.", &EMPTY);
+        let joined = commit(p, day + 30, "Join", &["merge", "-q", "--no-ff", "feature/x"]);
+        git(p, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "tag", "-a", "v1", "-m", "One", &second]).unwrap();
+        // One that isn't on a commit, a remote's name for its main branch, and one of Orson's own.
+        let blob = line(p, &["rev-parse", "HEAD:a.txt"]).unwrap();
+        git(p, &["tag", "odd", &blob]).unwrap();
+        git(p, &["update-ref", "refs/remotes/origin/main", &second]).unwrap();
+        git(p, &["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]).unwrap();
+        let snap = line(p, &["-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit-tree", "HEAD^{tree}", "-m", "Snapshot"]).unwrap();
+        git(p, &["update-ref", "refs/orson/x/1-after", &snap]).unwrap();
+
+        let t = tree(p, 10).unwrap();
+        assert_eq!(t.commits.iter().map(|c| &c.id).collect::<Vec<_>>(), [&joined, &second, &side, &first]);
+        assert_eq!((t.head.as_ref(), t.more), (Some(&joined), false));
+        assert_eq!(t.commits[0].parents, [second.clone(), side.clone()]);
+        let refs = |i: usize| t.commits[i].refs.iter().map(|r| (r.kind, r.name.as_str())).collect::<Vec<_>>();
+        assert_eq!((refs(0), refs(1), refs(2), refs(3)), (vec![(RefKind::Head, "main")], vec![(RefKind::Remote, "origin/main"), (RefKind::Tag, "v1")], vec![(RefKind::Branch, "feature/x")], vec![]));
+        let c = &t.commits[3];
+        assert_eq!((c.author.as_str(), c.subject.as_str(), c.at, c.parents.len()), ("Søren Test", "First: \"quotes\" & <b>tags</b> ☂", day * 1000, 0));
+        let some = tree(p, 2).unwrap();
+        assert_eq!((some.commits.len(), some.more), (2, true));
+
+        // In between branches.
+        git(p, &["switch", "-q", "--detach", &first]).unwrap();
+        let t = tree(p, 10).unwrap();
+        assert_eq!((t.head.as_ref(), &t.commits[3].refs), (Some(&first), &vec![Ref { kind: RefKind::Head, name: String::new() }]));
+        assert_eq!(t.commits[0].refs[0].kind, RefKind::Branch);
+
+        let s = show(p, &first).unwrap();
+        assert!(s.diff.contains("+one") && s.diff.contains("new file") && !s.big, "the first one is all new: {}", s.diff);
+        let s = show(p, &second).unwrap();
+        assert_eq!((s.message.as_str(), s.diff.as_str()), ("Second\n\nWith more to say.\nAnd more.", ""));
+        let s = show(p, &joined).unwrap();
+        assert!(s.diff.contains("b/b.txt") && !s.diff.contains("a.txt"), "a merge shows what it brought in");
+        for bad in ["", "HEAD", "--output=x", "0000000000000000000000000000000000000000"] { assert!(show(p, bad).is_err(), "{bad}"); }
+    }
+    #[test]
+    fn a_commit_never_comes_before_one_that_builds_on_it() {
+        let c = |id: &str, parents: &[&str]| Commit { id: id.into(), parents: parents.iter().map(|p| p.to_string()).collect(), at: 0, author: String::new(), subject: String::new(), refs: vec![] };
+        let order = |l: Vec<Commit>| in_order(l).into_iter().map(|c| c.id).collect::<String>();
+        assert_eq!(order(vec![c("d", &["b", "c"]), c("a", &[]), c("c", &["a"]), c("b", &["a"])]), "dcba", "one with a wrong clock");
+        assert_eq!(order(vec![c("d", &["c"]), c("y", &["x"]), c("c", &["b"]), c("x", &["b"])]), "dycx", "what's fine stays as it is");
+    }
     #[test]
     fn many_threads_can_start_and_end_at_once() {
         let tmp = tempfile::tempdir().unwrap();

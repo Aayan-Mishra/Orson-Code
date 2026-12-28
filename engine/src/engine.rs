@@ -94,6 +94,10 @@ pub enum Call {
     EditProject { project: Project },
     RemoveProject { id: String },
     Checkout { project: String },
+    /// The latest `most` commits on all of a project's branches.
+    Tree { project: String, most: usize },
+    /// One of them, with what it changed.
+    Show { project: String, commit: String },
     Files { project: String },
     Standings { project: String },
     /// Who Auto would give each kind of task.
@@ -209,6 +213,8 @@ impl Engine {
             Call::EditProject { project } => out(self.edit_project(project)?),
             Call::RemoveProject { id } => out(self.remove_project(&id)?),
             Call::Checkout { project } => { let p = self.project(&project)?; let path = Path::new(&p.path); out(types::Checkout { branch: git::branch(path)?, dirty: git::dirty(path)?, remote: git::git(path, &["remote", "get-url", "origin"]).is_ok() }) }
+            Call::Tree { project, most } => out(git::tree(Path::new(&self.project(&project)?.path), most.min(5_000))?),
+            Call::Show { project, commit } => out(git::show(Path::new(&self.project(&project)?.path), &commit)?),
             Call::Files { project } => out(git::files(Path::new(&self.project(&project)?.path))?),
             Call::Standings { project } => out(self.standings(&project)),
             Call::Picks { project } => out(self.picks(&project)?),

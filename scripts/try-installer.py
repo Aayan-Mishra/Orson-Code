@@ -3,8 +3,9 @@
 it really installs things. Says no to agents, and yes to what Orson itself needs.
 
     scripts/try-installer.py release [--wide 100]"""
-import os, pty, re, select, struct, sys, time, fcntl, termios
+import os, pty, re, select, signal, struct, sys, time, fcntl, termios
 
+limit = int(os.environ.get("LIMIT", 300))
 wide = int(sys.argv[sys.argv.index("--wide") + 1]) if "--wide" in sys.argv else 100
 pid, fd = pty.fork()
 if pid == 0:
@@ -15,7 +16,7 @@ seen, done, start = "", set(), time.time()
 plain = lambda s: re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\r", "", s)
 def press(what, key):
     if what not in done: done.add(what); time.sleep(0.4); os.write(fd, key)
-while time.time() - start < 600:
+while time.time() - start < limit:
     if select.select([fd], [], [], 0.5)[0]:
         try: data = os.read(fd, 65536)
         except OSError: break
@@ -26,6 +27,14 @@ while time.time() - start < 600:
     if "Turn it on?" in t: press("rule", b"\r")
     if "so typing orson works?" in t: press("path", b"\r")
     if "Open Orson Code now?" in t: press("open", b"n")
-code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+    # A download that failed. The second time it shows why.
+    if "Try again where you can see it?" in t: press("again", b"\r")
+# It may ask something this doesn't know. Nobody is there to answer, so it can't be waited for.
+ended, status = os.waitpid(pid, os.WNOHANG)
+while not ended and time.time() - start < limit + 10: time.sleep(0.2); ended, status = os.waitpid(pid, os.WNOHANG)
+if not ended:
+    os.killpg(pid, signal.SIGKILL)
+    print(f"\n== still waiting after {limit}s, answered: {sorted(done)}. The last it said:\n" + plain(seen)[-1500:]); sys.exit(1)
+code = os.waitstatus_to_exitcode(status)
 print(f"\n== ended with {code} after {time.time() - start:.0f}s, answered: {sorted(done)}")
 sys.exit(code)

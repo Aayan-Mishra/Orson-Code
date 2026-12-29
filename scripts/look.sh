@@ -5,7 +5,17 @@
 #   scripts/look.sh picture.png program
 set -euo pipefail
 # With a session of its own. In one that has no desktop, every app first waits for a service that can't start.
-if [ -z "${LOOKING:-}" ]; then LOOKING=1 exec dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" "$0" "$@"; fi
+# The screen itself doesn't always come up, and then nothing ends. That says nothing about the program, so it gets another go.
+if [ -z "${LOOKING:-}" ]; then
+  up=$(mktemp -u)
+  for n in 1 2 3; do
+    code=0; LOOKING=$up timeout -k 5 120 dbus-run-session -- xvfb-run -a -s "-screen 0 1440x900x24" "$0" "$@" || code=$?
+    if [ -e "$up" ]; then rm -f "$up"; [ $code != 124 ] || echo "The screen was there, but this didn't end"; exit $code; fi
+    echo "The screen didn't come up ($code), try $n"
+  done
+  exit 1
+fi
+: > "$LOOKING"
 picture=$1; shift
 "$@" & p=$!; colors=0; begun=$SECONDS
 # A window that never shows, or shows nothing, has next to no colors.

@@ -261,6 +261,8 @@ fn seatbelt(b: &Bounds) -> String {
     rule("allow network-outbound", format!("(literal \"/private/var/run/mDNSResponder\") {}", paths("subpath", [&b.tmp])));
     rule("deny mach-lookup", r#"(global-name-regex "^com\\.apple\\.container")"#.into());
     p += "(deny lsopen)\n(deny appleevent-send)\n";
+    // Or macOS puts up a window for what an agent runs, that asks the user for their password or to reset their keychain.
+    p += "(deny authorization-right-obtain)\n";
     let mut tools = vec!["/usr/bin/osascript", "/bin/launchctl", "/usr/bin/crontab", "/usr/bin/at"];
     if !b.profile.keychain { tools.push("/usr/bin/security"); }
     p += &format!("(deny process-exec {})\n", paths("literal", tools));

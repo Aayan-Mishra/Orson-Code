@@ -35,7 +35,7 @@ const Prose = memo(({ text }: { text: string }) => <div className="prose"><Markd
 // ---- What an agent did, step by step
 
 const LOOKS: [RegExp, string][] = [[/^(edit|write|create|update|patch|apply|delete|move|add|str_?replace|multi)/i, "pencil"], [/^(read|open|view|cat|list|ls)/i, "file-text"], [/^(search|grep|glob|find|web|fetch)/i, "search"], [/^(bash|shell|run|exec|command|terminal|local_shell)/i, "terminal"]];
-const looks = (e: Event) => e.kind === "vm" ? "box" : e.kind === "check" ? "flask-conical" : e.kind === "retry" ? "rotate-cw" : LOOKS.find(([r]) => r.test(e.title ?? ""))?.[1] ?? "chevron-right";
+const looks = (e: Event) => e.kind === "vm" ? "box" : e.kind === "app" ? "mouse-pointer-2" : e.kind === "check" ? "flask-conical" : e.kind === "retry" ? "rotate-cw" : LOOKS.find(([r]) => r.test(e.title ?? ""))?.[1] ?? "chevron-right";
 function Step({ e, from }: { e: Event; from: number }) {
   const [open, setOpen] = useState(false);
   if (e.kind === "text") return <li className="words">{e.body}</li>;
@@ -263,7 +263,7 @@ export function ThreadView({ t }: { t: Thread }) {
     if (ok) keep("team", team);
     return !!ok;
   };
-  const parts = t.turns.flatMap((x) => x.parts), tokens = [t, ...parts.flatMap((p) => threads[p.id] ?? [])].flatMap((x) => x.turns).reduce((n, x) => n + x.tokens, 0);
+  const parts = [...new Set(t.turns.flatMap((x) => x.parts.map((p) => p.id)))], tokens = [t, ...parts.flatMap((id) => threads[id] ?? [])].flatMap((x) => x.turns).reduce((n, x) => n + x.tokens, 0);
   const where = t.place === "here" ? `Works in your folder, on ${t.baseBranch}` : t.branch ?? (last?.parts.length && running ? "Finished parts join this thread’s copy" : `In its own copy, from ${t.baseBranch}`);
   return <>
     <main className="main">

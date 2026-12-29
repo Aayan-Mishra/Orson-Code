@@ -25,7 +25,7 @@ export interface Thread {
   branch: string | null; branched: string | null; pushed: boolean; prUrl: string | null; team: Member[]; /** Whether the last message left the choice of agent to Orson. */ auto: boolean; partOf: string | null; joins: [string, string][];
   createdAt: number; updatedAt: number; seenAt: number; archived: boolean;
 }
-export interface Event { id: number; threadId: string; turn: number; at: number; kind: "user" | "text" | "tool" | "vm" | "check" | "retry" | "error" | "note" | "peer" | "join"; title: string | null; body: string; ok: boolean | null }
+export interface Event { id: number; threadId: string; turn: number; at: number; kind: "user" | "text" | "tool" | "vm" | "app" | "check" | "retry" | "error" | "note" | "peer" | "join"; title: string | null; body: string; ok: boolean | null }
 export type Need = "install" | "signIn" | "update" | "start";
 /** Without a command, the page says what to do. */
 export interface Fix { need: Need; command: string | null; page: string | null }
@@ -35,7 +35,8 @@ export interface AgentInfo { id: string; name: string; ready: boolean; reason: s
 /** Scores are out of 5, more is better, and there's none without a figure to go by. `cost` is in dollars for a million tokens in and out. */
 export interface About { name: string; note: string; price: number | null; smart: number | null; fast: number | null; cost: [number, number] | null; older: boolean; /** How hard it thinks, for agents that list a model once for each. */ effort: string | null; /** For a short name like `opus`: which of the listed models it is now. */ is: string | null }
 export type Look = "graphite" | "midnight" | "pine" | "ember" | "dusk" | "contrast";
-export interface Settings { theme: "system" | "dark" | "light"; look: Look; wrap: boolean; agent: Member | null; auto: Partial<Record<Task, Member>>; access: Access; atOnce: number | null; tellDone: boolean; tellStuck: boolean }
+export interface Settings { theme: "system" | "dark" | "light"; look: Look; wrap: boolean; agent: Member | null; auto: Partial<Record<Task, Member>>; access: Access; atOnce: number | null; tellDone: boolean; tellStuck: boolean; /** Agents may work in the user's apps. */ apps: boolean; appRules: Record<string, { name: string; leave: Leave }>; pace: Desk["pace"] }
+export type Leave = "allow" | "ask" | "never"
 export interface Room { suits: number; most: number }
 export interface Notice { thread: string; news: "done" | "failing" | "error"; project: string; title: string; body: string }
 export interface LocalInfo {
@@ -47,6 +48,12 @@ export interface Standing { agent: string; agentName: string; model: string; che
 export interface Site { port: number; program: string; folder: string; own: boolean }
 /** What's running, what would start this thread's project, and whether that's on. */
 export interface Sites { running: Site[]; start: string; on: boolean }
+/** One agent in one of the user's apps. `at` is counted from the top left of the main screen, and `hits` goes up with each press. */
+export interface Hand { thread: string; agent: string; agentName: string; app: string | null; appId: string | null; says: string; at: [number, number] | null; hits: number; state: "working" | "waiting" | "asking" | "held" }
+export interface Asking { id: number; agent: string; agentName: string; title: string; text: string; yes: string; always: boolean }
+export interface Desk { hands: Hand[]; ask: Asking | null; end: { how: "done"; thread: string; text: string; ok: boolean } | { how: "stopped" } | null; pace: "slow" | "even" | "fast" }
+/** What Orson can do with other apps on this system. */
+export interface Able { possible: boolean; press: boolean; see: boolean }
 export interface Checkout { branch: string; dirty: boolean; remote: boolean }
 /** Without a name, `head` means the user's folder isn't on a branch. */
 export interface Ref { kind: "head" | "branch" | "remote" | "tag"; name: string }
@@ -58,6 +65,6 @@ export type Push =
   | { type: "project"; project: Project } | { type: "thread"; thread: Thread } | { type: "threadDeleted"; id: string }
   | { type: "event"; event: Event } | { type: "delta"; threadId: string; text: string } | { type: "machine"; machine: Machine }
   | { type: "term"; id: string; data: string } | { type: "termClosed"; id: string }
-  | { type: "settings"; settings: Settings } | { type: "setups"; setups: Setup[] } | { type: "notice"; notice: Notice };
+  | { type: "settings"; settings: Settings } | { type: "setups"; setups: Setup[] } | { type: "notice"; notice: Notice } | { type: "desk"; desk: Desk };
 /** What it takes to run an agent Orson doesn't know. `{prompt}` and `{model}` in the command are filled in. */
 export interface Custom { id: string; name: string; command: string[]; models?: string[]; acp?: boolean; folders?: string[]; install?: string; login?: string }

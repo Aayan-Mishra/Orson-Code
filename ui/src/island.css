@@ -1,0 +1,40 @@
+:root { --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; background: transparent; }
+body { overflow: hidden; color: #F2F2F2; font: 400 13.5px/20px var(--sans); letter-spacing: -.004em; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; cursor: default; }
+button { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: default; }
+button:focus-visible { outline: 2px solid rgba(255,255,255,.6); outline-offset: 1px; }
+h2, p, ul { margin: 0; padding: 0; } ul { list-style: none; }
+svg { flex: none; display: block; }
+
+/* Sideways and down at slightly different times, which bends the path the way a hand does. */
+.cx, .cy { position: absolute; left: 0; top: 0; will-change: transform; }
+.cx { pointer-events: none; transition: transform var(--pace) cubic-bezier(.3,.02,.2,1), opacity .35s; }
+.cy { transition: transform var(--pace) cubic-bezier(.45,.35,.2,1); }
+.tip { position: absolute; left: -4px; top: -4px; transform-origin: 4px 4px; filter: drop-shadow(0 2px 5px rgba(0,0,0,.4)); }
+.tip.hit { animation: hit .3s ease-out; } @keyframes hit { 40% { transform: scale(.8); } }
+.ask .does { animation: ready .6s; }
+@keyframes ready { 0%, 60% { opacity: .4; } }
+.where { flex: none; opacity: .5; }
+.where::before { content: "in "; }
+.cx .nametag { position: absolute; left: 15px; top: 17px; filter: drop-shadow(0 3px 5px rgba(0,0,0,.28)); }
+.ring { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid; animation: ring .55s ease-out both; } @keyframes ring { from { transform: scale(.2); opacity: 1; } to { transform: scale(1.15); opacity: 0; } }
+
+.isle { position: absolute; left: 50%; top: 0; background: #000; border-radius: 0 0 22px 22px; overflow: hidden; transform: translateX(-50%); box-shadow: 0 16px 50px rgba(0,0,0,.38); transition: width .52s cubic-bezier(.3,1.18,.36,1), height .52s cubic-bezier(.3,1.18,.36,1), transform .42s cubic-bezier(.32,.72,0,1), opacity .25s; }
+.isle.gone { transform: translate(-50%, -110%); opacity: 0; pointer-events: none; }
+.face1 { position: absolute; left: 50%; top: 0; transform: translateX(-50%); width: max-content; animation: come .3s .06s ease-out both; } @keyframes come { from { opacity: 0; filter: blur(5px); } }
+.face1.old { animation: leave .2s ease-out both; pointer-events: none; } @keyframes leave { to { opacity: 0; filter: blur(5px); } }
+.say { min-width: 360px; max-width: 520px; padding: 0 14px 0 16px; }
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 36px; }
+.arrows { display: flex; gap: 3px; } .arrows .dim { opacity: .4; } .arrows span { transition: opacity .3s; }
+.mid { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; height: 34px; padding-bottom: 6px; white-space: nowrap; }
+.mid b, .lane b { flex: none; font-weight: 550; } .cut { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.right { display: flex; align-items: center; gap: 8px; }
+.lanes { width: 500px; padding: 0 14px 9px 18px; } .lane { display: flex; align-items: center; gap: 9px; height: 31px; color: #C9C9C9; } .lane .cut { flex: 1; }
+.ask { width: 460px; padding: 0 16px 14px 18px; } .ask h2 { font-size: 15px; line-height: 21px; font-weight: 550; } .ask p { margin-top: 6px; color: #D6D6D6; overflow-wrap: anywhere; }
+.does { display: flex; justify-content: flex-end; gap: 7px; margin-top: 13px; }
+.pill { height: 28px; padding: 0 13px; border-radius: 14px; background: rgba(255,255,255,.14); font-weight: 500; } .pill:hover { background: rgba(255,255,255,.22); }
+.pill.on { background: #fff; color: #111; font-weight: 550; } .pill.on:hover { background: #E4E4E4; } .top .pill { height: 24px; padding: 0 11px; font-size: 12.5px; }
+.stop { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border-radius: 50%; background: rgba(255,255,255,.14); } .stop:hover { background: rgba(255,255,255,.24); } .stop i { width: 9px; height: 9px; border-radius: 2.5px; background: #FF6B61; }
+.good { color: #5FD39A; } .bad { color: #F0B35E; } .still { width: 9px; height: 9px; margin-left: 3px; border-radius: 2.5px; background: #A8A8A8; }
+@media (prefers-reduced-motion: reduce) { .cx, .cy, .isle { transition: none; } .face1, .face1.old, .ring, .tip.hit { animation: none; } .face1.old, .ring { display: none; } }

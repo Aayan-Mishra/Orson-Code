@@ -2,6 +2,7 @@
 
 pub mod acp;
 pub mod agents;
+pub mod apps;
 pub mod check;
 pub mod engine;
 pub mod git;
@@ -40,6 +41,7 @@ pub fn helper(args: &[String]) -> Option<i32> {
         Some("go") => Some(os::fence::go(&args[1..])),
         Some("hermes") => Some(hermes::main(&args[1..])),
         Some("team") => Some(engine::team::client(&args[1..])),
+        Some("apps") => Some(apps::client(&args[1..])),
         _ => None,
     }
 }

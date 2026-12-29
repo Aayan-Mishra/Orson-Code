@@ -55,6 +55,9 @@ export async function subscribe(on: (p: Push) => void) {
 /** What the user picked in the menu bar. */
 export const onMenu = (on: (id: string) => void) => { if (inApp) void listen<string>("do", (e) => on(e.payload)); };
 
+/** The thread the user picked in the island. */
+export const onThread = (on: (id: string) => void) => { if (inApp) void listen<string>("thread", (e) => on(e.payload)); };
+
 /** Whether the window fills the screen. A Mac then hides the three buttons in its corner. */
 export function onFull(on: (full: boolean) => void) {
   if (!inApp || !mac) return;

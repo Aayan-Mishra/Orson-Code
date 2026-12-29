@@ -306,3 +306,7 @@ dialog.over { position: fixed; width: 100%; height: 100%; max-width: none; max-h
 .wide-table { overflow-x: auto; } .wide-table table { border-collapse: collapse; } .bar .crumb:hover { color: var(--t1); } .oops .b { margin-top: 10px; } .log .words { white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 .dim { color: var(--ico); }
 .face.dim { opacity: .6; }
+
+/* Agents in other apps */
+.nevers { margin-top: 5px; color: var(--t2); } .nevers li { display: flex; align-items: center; gap: 7px; min-height: 23px; } .nevers svg { color: var(--t3); }
+.points { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px 16px; max-width: 420px; } .points > span { display: inline-flex; align-items: flex-start; } .points .nametag { margin: 9px 0 0 -7px; }

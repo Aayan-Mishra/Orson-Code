@@ -192,6 +192,50 @@ fn stopping_a_team_stops_everyone_and_keeps_the_work_so_far() {
     assert_eq!((a.threads().len(), sh(&path, "git for-each-ref refs/orson").as_str()), (0, ""));
 }
 
+/// A slow part that can go on where it was, and one after it that needs what came of that.
+const GOES_ON: &[(&str, &str)] = &[
+    ("quick", "case \"$1\" in *'Write the last'*) cat slow.txt > later.txt;; *) echo quick >> quick.txt;; esac; echo ok"),
+    ("slow", "case \"$1\" in *'Carry on where'*) cat slow.txt > /dev/null && echo more >> slow.txt;; *) echo slow > slow.txt; touch started; sleep 300;; esac; echo ok"),
+];
+fn finishes(a: &App, id: &str) {
+    let t = a.settle(id);
+    assert_eq!((t.turns.len(), t.turns[1].outcome, &t.turns[1].error), (2, Some(Outcome::Done), &None));
+    assert_eq!(t.turns[1].parts.iter().map(|p| p.state).collect::<Vec<_>>(), [PartState::Joined; 3], "{:?}", t.turns[1].parts);
+    assert_eq!([0, 1, 2].map(|k| part(a, &t, k).turns.len()), [1, 2, 1], "what was finished isn't done again");
+    assert_eq!((read(a, &t, "quick.txt").as_str(), read(a, &t, "slow.txt").as_str(), read(a, &t, "later.txt").as_str()), ("quick\n", "slow\nmore\n", "slow\nmore\n"));
+    assert_eq!(read(a, &t, "end.txt"), "end\n", "the lead puts it together once");
+    let last = part(a, &t, 2);
+    assert!(last.turns[0].prompt.contains("Write the last"), "it still has its brief");
+}
+fn stops_halfway() -> (App, String) {
+    let lead = lead(&plan(&[("Quick", "quick", "a", &[]), ("Slow", "slow", "b", &[]), ("Later", "quick", "Write the last one", &[2])]), "*) echo alone > alone.txt;;", "echo end >> end.txt");
+    let a = App::new(&[&[("lead", lead.as_str())], GOES_ON].concat());
+    let (_, p) = a.repo(FILES);
+    let id = go(&a, &p, &["quick", "slow"], json!({}));
+    a.until("the quick one is in", || a.thread(&id).turns.first().and_then(|t| t.parts.first()).is_some_and(|p| p.state == PartState::Joined));
+    let slow = a.thread(&id).turns[0].parts[1].id.clone();
+    a.until("the slow one starts", || a.worktree(&slow).join("started").exists());
+    (a, id)
+}
+
+#[test]
+fn a_stopped_team_goes_on_when_the_user_says_so() {
+    let (a, id) = stops_halfway();
+    a.call("stop", json!({ "thread": id })).unwrap();
+    a.settle(&id);
+    a.send(&id, "lead", "continue");
+    finishes(&a, &id);
+}
+#[test]
+fn anything_else_the_user_says_is_a_new_message() {
+    let (a, id) = stops_halfway();
+    a.call("stop", json!({ "thread": id })).unwrap();
+    a.settle(&id);
+    a.send(&id, "lead", "Continue without the slow one");
+    let t = a.settle(&id);
+    assert_eq!((t.turns[1].outcome, t.turns[1].parts.len(), read(&a, &t, "alone.txt").as_str()), (Some(Outcome::Done), 0, "alone\n"));
+}
+
 #[test]
 fn a_failed_check_on_the_whole_goes_back_to_the_lead() {
     // Each part's own check fails, because it needs both files. That's not held against them.

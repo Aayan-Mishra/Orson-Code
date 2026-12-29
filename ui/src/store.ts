@@ -29,7 +29,7 @@ export const keep = (k: string, v: unknown) => localStorage.setItem(`orson.${k}`
 
 let state: State = {
   loaded: false, broken: null, projects: {}, threads: {}, machine: null, room: { suits: 2, most: 8 }, setups: [], events: {}, live: {}, standings: {},
-  settings: { theme: saved("theme", "system"), look: saved("look", "graphite"), wrap: true, agent: null, auto: {}, access: "write", atOnce: null, tellDone: true, tellStuck: true },
+  settings: { theme: saved("theme", "system"), look: saved("look", "graphite"), wrap: true, agent: null, auto: {}, access: "write", atOnce: null, tellDone: true, tellStuck: true, apps: false, appRules: {}, pace: "even" },
   view: { kind: "new" }, over: null, project: saved<string | null>("project", null), side: innerWidth > 780 && saved("side", true), panel: { open: innerWidth > 1080 && saved("panel", true), tab: "changes", turn: null, part: null, file: null }, welcome: false, tabs: {}, toast: null,
 };
 const listeners = new Set<() => void>();
@@ -61,7 +61,7 @@ function apply(p: Push) {
     case "machine": keep("machine", p.machine); return set({ machine: p.machine });
     case "settings": return set({ settings: p.settings });
     case "setups": return set({ setups: p.setups });
-    case "notice": return;
+    case "notice": case "desk": return;
     case "thread": {
       const was = state.threads[p.thread.id];
       const live = busy(p.thread) ? state.live : without(state.live, p.thread.id);

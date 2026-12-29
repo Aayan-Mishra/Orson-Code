@@ -10,6 +10,7 @@ coding agents you already have, alone or as a team.
 - **Nothing touches your folder until you say so.** Every thread works in its own copy, inside a sandbox. On macOS and Linux that also keeps your passwords, documents and other projects out of sight.
 - **Risky things run in a throwaway Linux VM.** Tests can run there after every change, and agents can use one whenever they like.
 - **Failures go back to the agent.** You hear about it when the tests pass, or when they still don't.
+- **A cursor for every agent.** On a Mac, agents can work in your other apps too, several at the same time, each with a cursor of its own while your mouse stays yours. An island at the top of the screen says what they're thinking. It's off until you turn it on.
 - **A browser next to every thread.** Start what the agent made, look at it at phone, tablet or desktop size, and follow links without leaving Orson. Only on a Mac so far; elsewhere links open in your own browser.
 - **Six themes**, each in light and dark.
 - **The project's Git tree.** Every branch, merge and tag as lines you can follow, next to a thread or on a page of its own. Click a commit to see what it changed.
@@ -46,6 +47,15 @@ A project can come from anyone, so Orson doesn't run programs that a project's o
 - **Hooks don't run** when Orson commits or pushes. Your tests still do.
 - **Filters** only work from your own Git settings, not the project's. Orson says so if a project needs one.
 - **Pushing** only goes to servers, not to other folders.
+
+### When they use your apps
+
+Only on a Mac so far, and only once you've turned on **Let agents use your apps** in Settings. macOS then asks you to allow Orson Hands, a small helper inside the app and the only part that gets this permission.
+
+- **Orson asks** the first time an agent wants to use an app in a thread. After that the agent sees what's in that app's window, and clicks and types there.
+- **You go first.** Click in the app yourself and the agent lets go. Press esc twice and they all stop.
+- **Always closed:** password fields, password managers, System Settings and Orson itself. Terminals, Finder and code editors are too, unless the agent has full access.
+- **Sending, buying, posting, deleting and signing in** ask you every time. Orson goes by the words on a button and by what the agent says it's for, so that catches most of it, not everything.
 
 The sandbox hides the places where passwords usually are. It can't know about ones kept somewhere unusual.
 
@@ -110,6 +120,7 @@ If `install.sh` or `install.ps1` changed, copy them to the website too.
 |---|---|
 | `engine` | Everything that matters: agents, threads, teams, the sandbox, VMs, Git. No window needed. |
 | `app` | The window around it: menus, notifications, the browser, quitting safely |
+| `hands` | The helper that looks at and works in other apps on a Mac. macOS ties your permission to its exact contents, so every change to it means allowing it again |
 | `cli` | The `orson` command. It talks to the app's engine, or starts one in the background |
 | `ui` | The interface, in React |
 | `install.sh`, `install.ps1` | The installers people run, for Mac and Linux and for Windows |
@@ -123,8 +134,8 @@ To work on the interface in a browser, run `ORSON_DATA=/some/folder cargo run -p
 | | |
 |---|---|
 | **macOS 12 or newer, Apple silicon** | Everything. VMs need macOS 26 and Apple's `container` tool, or Docker. |
-| **Linux, x64 and ARM** | Everything but the browser next to a thread. Ubuntu 22.04, Debian 12, Fedora, Arch and newer. Needs `bubblewrap` for the sandbox, and Docker or Podman for containers. The installer sees to `bubblewrap`. |
-| **Windows 10 and 11, x64** | Everything but the browser next to a thread. The sandbox keeps agents from changing your files, but not from reading them, and agents working at the same time can change each other's copies. Git Bash doesn't start in it, so agents use PowerShell. Hermes Agent doesn't work in Orson there yet. Containers need Docker. |
+| **Linux, x64 and ARM** | Everything but the browser next to a thread and using your other apps. Ubuntu 22.04, Debian 12, Fedora, Arch and newer. Needs `bubblewrap` for the sandbox, and Docker or Podman for containers. The installer sees to `bubblewrap`. |
+| **Windows 10 and 11, x64** | Everything but the browser next to a thread and using your other apps. The sandbox keeps agents from changing your files, but not from reading them, and agents working at the same time can change each other's copies. Git Bash doesn't start in it, so agents use PowerShell. Hermes Agent doesn't work in Orson there yet. Containers need Docker. |
 
 ## Licenses
 

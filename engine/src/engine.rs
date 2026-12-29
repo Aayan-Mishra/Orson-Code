@@ -1,6 +1,7 @@
 //! Threads: conversations with agents about a project, and the work that comes out of them.
 
 mod auto;
+mod desk;
 pub mod team;
 
 use auto::AUTO;
@@ -38,6 +39,9 @@ const TURN_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 const SILENCE: Duration = Duration::from_secs(30 * 60);
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const MOST_AT_ONCE: usize = 8;
+
+/// What agents hear about the user's other apps.
+const APPS: &str = "You can look at and work in the apps on the user's computer, like a browser or a simulator, with orson-apps. Run it on its own to see how. Use it to try out what you made the way a person would, or when the user asks for something in an app. The user watches and can step in.";
 
 fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64) }
 
@@ -81,6 +85,8 @@ pub struct Engine {
     /// When an agent last couldn't go on, so Auto leaves it alone for a while.
     resting: Mutex<HashMap<String, std::time::Instant>>,
     sites: Sites,
+    /// Agents in the user's other apps.
+    desk: desk::Counter,
 }
 
 /// One message being worked on.
@@ -137,6 +143,15 @@ pub enum Call {
     Sites { thread: String },
     /// Start the thread's project in the terminal `<thread>:site`.
     Serve { thread: String, cols: u16, rows: u16 },
+    /// Who's in the user's apps, and what's possible there. `ask` is something to get the system's permission for: `press` or `see`.
+    Desk { #[serde(default)] ask: Option<String> },
+    /// What the user says to a question. `always` settles it for that app.
+    AnswerDesk { id: u64, yes: bool, #[serde(default)] always: bool },
+    StopDesk {},
+    /// The user is done with an app an agent was in, or takes back stopping them.
+    CarryOn {},
+    /// The user has seen how it came out.
+    QuietDesk {},
     TermOpen { id: String, thread: Option<String>, project: String, cols: u16, rows: u16 },
     TermWrite { id: String, data: String },
     TermResize { id: String, cols: u16, rows: u16 },
@@ -155,7 +170,7 @@ impl Engine {
         if !(0..20).any(|_| lock.try_lock().is_ok() || { std::thread::sleep(Duration::from_millis(50)); false }) { return Err("Orson Code is already open".into()); }
         proc::sweep();
         let _ = std::fs::remove_dir_all(data_dir.join("vm"));
-        for tool in ["vm", "team"] { os::write_command(&data_dir.join("bin"), &format!("orson-{tool}"), &helper, tool).map_err(e)?; }
+        for tool in ["vm", "team", "apps"] { os::write_command(&data_dir.join("bin"), &format!("orson-{tool}"), &helper, tool).map_err(e)?; }
 
         let store = Store::open(&data_dir)?;
         let mut state = State::default();
@@ -184,7 +199,7 @@ impl Engine {
         Ok(Arc::new_cyclic(|me| Engine {
             me: me.clone(), data_dir, helper, push, store: Mutex::new(store), state: Mutex::new(state), running: Mutex::default(),
             lanes: Slots::new(settings.at_once.unwrap_or(suits).clamp(1, MOST_AT_ONCE)), suits, settings: Mutex::new(settings), setups: Mutex::default(), signed_out: Mutex::default(), watching: Mutex::default(),
-            teams: Mutex::default(), local: Slots::new(1), terms: Terms::default(), probing: Mutex::new(0), asked: AtomicU64::new(0), _lock: lock, offered: Mutex::default(), asking: Mutex::default(), resting: Mutex::default(), sites: Sites::default(),
+            teams: Mutex::default(), local: Slots::new(1), terms: Terms::default(), probing: Mutex::new(0), asked: AtomicU64::new(0), _lock: lock, offered: Mutex::default(), asking: Mutex::default(), resting: Mutex::default(), sites: Sites::default(), desk: desk::Counter::default(),
         }))
     }
     fn arc(&self) -> Arc<Engine> { self.me.upgrade().expect("the engine is running") }
@@ -256,6 +271,11 @@ impl Engine {
             Call::PullModel { tag } => { let e = self.arc(); out(local::pull(&tag, move || e.refresh_local())?) }
             Call::Sites { thread } => out(self.sites(&thread)?),
             Call::Serve { thread, cols, rows } => out(self.serve(&thread, cols, rows)?),
+            Call::Desk { ask } => out(json!({ "able": self.able(ask.as_deref()), "desk": self.desk_now() })),
+            Call::AnswerDesk { id, yes, always } => out(self.answer_desk(id, yes, always)?),
+            Call::StopDesk {} => { self.stop_desk(); out(()) }
+            Call::CarryOn {} => out(self.carry_on()?),
+            Call::QuietDesk {} => { self.quiet_desk(); out(()) }
             Call::TermOpen { id, thread, project, cols, rows } => {
                 let cwd = match thread { Some(t) => { let t = self.thread(&t)?; self.folder(&t)? } None => PathBuf::from(self.project(&project)?.path) };
                 if !cwd.is_dir() { return Err("This thread's folder isn't ready yet. Send a message first.".into()); }
@@ -365,6 +385,8 @@ impl Engine {
         self.lanes.resize(new.at_once.unwrap_or(self.suits));
         *s = new.clone();
         (self.push)(Push::Settings { settings: new.clone() });
+        drop(s);
+        if !new.apps { self.clear_desk(); }
         Ok(new)
     }
 
@@ -462,8 +484,10 @@ impl Engine {
             (Some(Outcome::Done), Some(true)) => (News::Done, format!("{who} {}. Tests pass.", files.unwrap_or("finished".into()))),
             (Some(Outcome::Done), None) => (News::Done, format!("{who} {}.", files.unwrap_or("answered".into()))),
             // Stopped by the user, who knows.
-            _ => return,
+            _ => { self.desk_done(&t.id, None); return }
         };
+        // The island says it if that's where the user was following along.
+        if self.desk_done(&t.id, Some((&body, news == News::Done))) && news == News::Done { return; }
         let wanted = { let s = self.settings.hold(); if news == News::Done { s.tell_done } else { s.tell_stuck } };
         if !wanted || self.watching.hold().as_ref() == Some(&t.id) { return; }
         let project = self.project(&t.project_id).map_or(String::new(), |p| p.name);
@@ -770,6 +794,8 @@ impl Engine {
         if !t.ready {
             self.timed(id, n, Phase::Setup, Status::Setup, 0, || self.prepare(&p, &b, &t.base, cancel), |r| r.is_ok())??;
             if cancel.cancelled() { return Ok(()); }
+            // A stopped part's folder is gone by now, but not what it did there.
+            if let Some(c) = &t.commit && git::tree_of(&b.project, c)? != git::tree_of(&b.project, &t.base)? { let s = self.snapshots(&b, id); s.restore(&t.base, &s.now(&t.base)?, c)?; }
             self.edit(id, |t| t.ready = true)?;
         }
         let snaps = self.snapshots(&b, id);
@@ -783,14 +809,17 @@ impl Engine {
         let base = if t.place == Place::Here && t.commit.is_none() { before.commit.clone() } else { t.base.clone() };
         self.edit(id, |t| { t.base = base.clone(); t.left = Some(before.tree.clone()); if let Some(t) = t.turns.last_mut() { t.before = Some(before.commit.clone()); } })?;
 
-        let begun = !m.team.is_empty();
+        let left = self.left_over(&t, n, &m);
+        if !left.is_empty() { m.team = self.members_of(&left, &m.agent); }
+        let begun = !m.team.is_empty() || !left.is_empty();
         if begun {
             let j = &Job { id, n, m: &m, p: &p, cancel };
-            ask = match self.plan(j, &mut b)? {
+            let plan = if left.is_empty() { self.plan(j, &mut b)?.map(team::Plan::New) } else { Some(team::Plan::Left(left)) };
+            ask = match plan {
                 // The parts need the room this would otherwise hold on to.
-                Some(drafts) if !cancel.cancelled() => {
+                Some(plan) if !cancel.cancelled() => {
                     drop(_room);
-                    let ask = self.timed(id, n, Phase::Team, Status::Team, 0, || self.teamwork(j, &b, &snaps, &base, drafts), |r| r.is_ok())??;
+                    let ask = self.timed(id, n, Phase::Team, Status::Team, 0, || self.teamwork(j, &b, &snaps, &base, plan), |r| r.is_ok())??;
                     let Some(room) = self.room(&m.agent, cancel) else { return Ok(()) };
                     _room = room;
                     ask
@@ -851,11 +880,28 @@ impl Engine {
             self.edit(j.id, |t| t.sessions.remove(&j.m.agent))?;
             r = go()?;
         }
+        if r.ran_out && !j.cancel.cancelled() {
+            // That can happen in the middle of a long job. It gets renewed before it starts again, and then goes on.
+            let first = r;
+            r = match &first.session {
+                Some(s) if !first.quiet => {
+                    let apps = self.apps_on(j.m.access);
+                    self.edit(j.id, |t| t.sessions.insert(j.m.agent.clone(), Session { id: s.clone(), turn: j.n, spent: 0.0, apps }))?;
+                    self.ask(j, b, "Your sign-in ran out while you were working. It's been renewed. Carry on where you stopped.", aside)?
+                }
+                _ => go()?,
+            };
+            (r.tokens, r.cost, r.said) = (r.tokens + first.tokens, r.cost + first.cost, [first.said, r.said].concat());
+            if r.ran_out { r.error = Some(format!("{} couldn't renew its sign-in. Open a terminal, run `claude` once, then try again.", self.name_of(&j.m.agent))); }
+        }
         self.learn_models(&j.m.agent, &r.models);
+        let apps = self.apps_on(j.m.access);
         self.edit(j.id, |t| {
+            // Once it knows, it knows.
+            let apps = apps || t.sessions.get(&j.m.agent).is_some_and(|s| s.apps);
             let old = t.sessions.get(&j.m.agent).filter(|s| Some(&s.id) == r.session.as_ref()).map_or(0.0, |s| s.spent);
             let spent = r.spent.unwrap_or(old);
-            if let Some(s) = &r.session { t.sessions.insert(j.m.agent.clone(), Session { id: s.clone(), turn: j.n, spent }); }
+            if let Some(s) = &r.session { t.sessions.insert(j.m.agent.clone(), Session { id: s.clone(), turn: j.n, spent, apps }); }
             if let Some(t) = t.turns.last_mut() { t.tokens += r.tokens; t.cost += r.cost + if spent >= old { spent - old } else { spent }; }
         })?;
         Ok(r)
@@ -891,6 +937,8 @@ impl Engine {
             if !missed.is_empty() { out += &format!("[Orson: since your last reply, this conversation carried on with another agent.]\n\n{missed}\n---\n\n"); }
             let last = t.turns.iter().find(|x| x.n == s.turn).map(|x| x.access);
             if last.is_some_and(|a| (a == Access::Read) != (turn.access == Access::Read)) { out += &format!("[Orson: {}]\n\n", access(turn.access)); }
+            // It was turned on after this began.
+            if self.apps_on(turn.access) && !s.apps { out += &format!("[Orson: {APPS}]\n\n"); }
             return Ok(out + ask);
         }
         let mut notes = vec![
@@ -904,6 +952,7 @@ impl Engine {
             if t.part_of.is_some() && !t.check.cmd.is_empty() { notes.push("If that only fails because another part isn't in yet, say so and leave it.".into()); }
             if vm::ready() { notes.push(format!("For anything risky or destructive, or that needs software installed, use a throwaway Linux machine: orson-vm '<command>'. It gets a copy of this folder at /work (image: {}) and is deleted afterwards, so chain steps with &&.", p.vm_image)); }
         }
+        if self.apps_on(turn.access) { notes.push(APPS.into()); }
         if let Some(team) = &t.part_of { notes.extend(self.team_notes(team, id)?); }
         let mut out = String::new();
         if !missed.is_empty() { out += &format!("This conversation is already under way. So far:\n\n{missed}\n---\n\n"); }
@@ -941,6 +990,7 @@ impl Engine {
         let session = thread.sessions.get(&m.agent).map(|s| s.id.clone());
         let confined = m.access != Access::Full && SANDBOX.ready;
         let ask = Ask { model: &m.model, prompt, session: session.as_deref(), tmp: &b.tmp, free: confined || m.access == Access::Full, helper: &self.helper };
+        if confined { agent.renew(); }
         let launch = agent.command(&ask);
         let launch = if cfg!(windows) && confined { agent.with_powershell(launch) } else { launch };
         let program = launch.argv[0].clone();
@@ -963,6 +1013,10 @@ impl Engine {
             let (e, thread, socket) = (self.arc(), id.to_string(), b.tmp.join("team.sock"));
             open("ORSON_TEAM_SOCKET", Broker::listen(socket.clone(), move |conn| { let _ = e.answer(&thread, conn); }).map_err(|e| format!("This agent can't write to the others: {e}")), socket);
         }
+        if self.apps_on(m.access) && !aside {
+            let (e, thread, socket, tmp, access, cancel) = (self.arc(), id.to_string(), b.tmp.join("apps.sock"), b.tmp.clone(), m.access, cancel.clone());
+            open("ORSON_APPS_SOCKET", Broker::listen(socket.clone(), move |conn| { let _ = e.answer_apps(&thread, n, access, &tmp, &cancel, conn); }).map_err(|e| format!("This agent can't use other apps: {e}")), socket);
+        }
         if !brokers.is_empty() { env.push(("PATH".into(), std::env::join_paths([self.data_dir.join("bin")].into_iter().chain(std::env::split_paths(&proc::path()))).unwrap_or_default().to_string_lossy().into())); }
         let guard = (confined && !cfg!(target_os = "macos")).then(|| Guard::new(b));
         let mut out = Result_::default();
@@ -971,7 +1025,7 @@ impl Engine {
             Item::Delta(_) if aside => {}
             Item::Delta(text) => (self.push)(Push::Delta { thread_id: id.into(), text }),
             Item::Event { kind: Kind::Text, body, .. } if aside => { quiet = false; words.push(body); }
-            Item::Event { kind, title, body, ok } => { quiet = false; self.log(id, n, kind, title, &body, ok) }
+            Item::Event { kind, title, body, ok } => { quiet = false; if kind == Kind::Text { self.thought(id, &body); } self.log(id, n, kind, title, &body, ok) }
         };
         let run = Run { env, unset, idle: Some(SILENCE), cancel: Some(cancel), ..Run::new(&argv, &b.worktree, TURN_TIMEOUT) };
         let (acp, sign_in) = (agent.speaks_acp(), agent.sign_in());
@@ -984,6 +1038,7 @@ impl Engine {
         let reply = std::mem::take(&mut out.reply);
         if !reply.trim().is_empty() { sink(Item::text(reply.trim_matches('\n'))); }
         drop(brokers);
+        self.leave_desk(id);
         out.said = words;
         for p in guard.map(|g| g.finish(b)).unwrap_or_default() {
             self.log(id, n, Kind::Note, None, &format!("{} added {p}, which would run outside the sandbox later. Orson moved it to {}.", agent.name(), self.data_dir.join("quarantine").display()), Some(false));
@@ -1003,6 +1058,7 @@ impl Engine {
             match &out.error { None => self.learn_signed_in(&agent, true), Some(e) if e.starts_with(agents::SIGNED_OUT) => self.learn_signed_in(&agent, false), _ => {} }
         }
         if session.is_some() && quiet && !cancel.cancelled() && out.error.as_ref().is_some_and(|e| agent.forgot(e) || agent.forgot(&said())) { out.lost = true; }
+        (out.ran_out, out.quiet) = (confined && !cancel.cancelled() && out.error.as_ref().is_some_and(|e| agent.ran_out(e)), quiet);
         Ok(out)
     }
 

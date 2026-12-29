@@ -106,6 +106,9 @@ pub struct Part {
     /// Its thread.
     pub id: String,
     pub job: String,
+    /// What the lead asked for, in case it's stopped before it starts.
+    #[serde(default)]
+    pub brief: String,
     /// Numbers of the parts that have to be in first, counting from 1.
     pub needs: Vec<u32>,
     pub state: PartState,
@@ -156,7 +159,7 @@ pub struct FileStat { pub path: String, pub status: String, pub added: u32, pub 
 /// An agent's own memory of a thread, and the last turn it saw.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Session { pub id: String, pub turn: u32, #[serde(default)] pub spent: f64 }
+pub struct Session { pub id: String, pub turn: u32, #[serde(default)] pub spent: f64, /** It has been told it can use the user's apps. */ #[serde(default)] pub apps: bool }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -224,7 +227,7 @@ pub struct Thread {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Kind { User, Text, Tool, Vm, Check, Retry, Error, Note, /** One agent to another. */ Peer, /** A part's work going into the team's. */ Join }
+pub enum Kind { User, Text, Tool, Vm, /** In one of the user's apps. */ App, Check, Retry, Error, Note, /** One agent to another. */ Peer, /** A part's work going into the team's. */ Join }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -300,6 +303,18 @@ pub enum Theme { #[default] System, Dark, Light }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Look { #[default] Graphite, Midnight, Pine, Ember, Dusk, Contrast }
+/// Whether agents may use an app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Leave { Allow, Ask, Never }
+/// What the user decided about an app.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppRule { pub name: String, pub leave: Leave }
+/// How fast agents' cursors move.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Pace { Slow, #[default] Even, Fast }
 /// The user's choices. New ones need a default, for settings saved before they existed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -317,9 +332,14 @@ pub struct Settings {
     pub at_once: Option<usize>,
     pub tell_done: bool,
     pub tell_stuck: bool,
+    /// Agents may work in the user's apps at all.
+    pub apps: bool,
+    /// What was decided about each app, by its id. Orson asks about the others.
+    pub app_rules: BTreeMap<String, AppRule>,
+    pub pace: Pace,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { theme: Theme::System, look: Look::Graphite, wrap: true, agent: None, auto: BTreeMap::new(), access: Access::Write, at_once: None, tell_done: true, tell_stuck: true } }
+    fn default() -> Self { Settings { theme: Theme::System, look: Look::Graphite, wrap: true, agent: None, auto: BTreeMap::new(), access: Access::Write, at_once: None, tell_done: true, tell_stuck: true, apps: false, app_rules: BTreeMap::new(), pace: Pace::Even } }
 }
 /// What `at_once` can be.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -332,6 +352,45 @@ pub enum News { Done, /** The check still fails after the last try. */ Failing, 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Notice { pub thread: String, pub news: News, pub project: String, pub title: String, pub body: String }
+
+/// Agents in the user's apps, for the island and the cursors.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Desk { pub hands: Vec<Hand>, /** What waits for the user's word. */ pub ask: Option<Asking>, pub end: Option<Ended>, pub pace: Pace }
+/// One agent's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hand {
+    pub thread: String,
+    pub agent: String,
+    pub agent_name: String,
+    /// The name of the app it's in.
+    pub app: Option<String>,
+    /// And what the system calls that app.
+    #[serde(default)]
+    pub app_id: Option<String>,
+    /// What it's thinking or doing.
+    pub says: String,
+    /// Where its cursor is, from the top left of the main screen.
+    pub at: Option<[f64; 2]>,
+    /// Goes up each time it presses something.
+    pub hits: u32,
+    pub state: HandState,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HandState { Working, /** For another agent to be done with the app. */ Waiting, Asking, /** The user is in the app themselves. */ Held }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asking { pub id: u64, pub agent: String, pub agent_name: String, pub title: String, pub text: String, /** The word for yes. */ pub yes: String, /** It can be settled for good. */ pub always: bool }
+/// How it came out, shown for a moment.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "how")]
+pub enum Ended { Done { thread: String, text: String, ok: bool }, Stopped }
+/// What Orson can do with other apps here. `possible` is false where it doesn't work at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Able { pub possible: bool, /** Click and type. */ pub press: bool, /** Take pictures of windows. */ pub see: bool }
 
 /// Where the user's own checkout stands.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -387,4 +446,5 @@ pub enum Push {
     /// All of them, each time one changes.
     Setups { setups: Vec<Setup> },
     Notice { notice: Notice },
+    Desk { desk: Desk },
 }

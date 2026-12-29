@@ -1,9 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { call, mac, openLicenses } from "./api.ts";
 import { Button, Face, Field, Icon, Logo, Menu, NEED, Option, Row, Segs, Setting, Switch, Tap, bytes, modelName, shortModel, span, tilde, useLight } from "./bits.tsx";
+import { Arrow, NameTag } from "./cursors.tsx";
 import { ACCESS, Box, Chip, Picker, ProjectMenu, TASKS, usePicks } from "./Box.tsx";
 import { attempt, change, defaultTeam, editProject, fixIt, get, go, keep, loadStandings, openProject, recolor, removeProject, saved, set, use } from "./store.ts";
-import type { Access, AgentInfo, Check, Checkout, Fix, Look, Machine, Member, Place, Project, Task, Thread } from "./types.ts";
+import type { Able, Access, AgentInfo, Check, Checkout, Fix, Leave, Look, Machine, Member, Place, Project, Task, Thread } from "./types.ts";
+
+import "./cursors.css";
 
 export const Bar = () => <header className="bar" data-tauri-drag-region />;
 const Page = ({ children }: { children: ReactNode }) => <main className="main"><Bar /><div className="scroll pages"><div>{children}</div></div></main>;
@@ -154,7 +157,47 @@ function AutoRules({ project }: { project: string | null }) {
         {at === p.task && <Picker auto={false} className="pick below in" team={[p]} at={0} project={project} onTeam={([m]) => rule(p.task, m && { agent: m.agent, model: m.model })} onClose={() => setAt(null)} />}</div>)}
   </Block>;
 }
-const Keys = ({ label, keys }: { label: string; keys: string[] }) => <div className="line keys"><span className="grow">{label}</span><span className="line" style={{ gap: 3 }}>{keys.map((k) => <kbd key={k}>{k}</kbd>)}</span></div>;
+/** What the system has to allow before agents can use other apps. It says so by itself once the user has. */
+function useAble(on: boolean) {
+  const [able, setAble] = useState<Able | null>(null), settled = able && (!able.possible || (able.press && able.see));
+  useEffect(() => {
+    if (settled && !on) return;
+    let gone = false;
+    const see = () => void call<{ able: Able }>("desk").then((r) => { if (!gone) setAble(r.able); }, () => {});
+    see();
+    const id = on && !settled ? setInterval(see, 1500) : undefined;
+    return () => { gone = true; clearInterval(id); };
+  }, [on, !!settled]);
+  return able;
+}
+const LEAVE: [Leave, string][] = [["allow", "Allow"], ["ask", "Ask"], ["never", "Never"]];
+const NEVER = ["Read or type your passwords", "Open System Settings, a password manager or Orson itself", "Look at your apps when no agent is working in one"];
+/** Agents in the user's other apps. */
+function AppsBlock() {
+  const s = use((x) => x.settings), machine = use((x) => x.machine), able = useAble(s.apps);
+  const allow = (what: "press" | "see") => void attempt(() => call("desk", { ask: what }));
+  const need = (what: "press" | "see", title: string, hint: string) => <Setting title={title} hint={hint}>{able?.[what] ? <span className="line small t2" style={{ gap: 6 }}><Icon name="check" size={14} weight={2.2} className="ok" />Allowed</span> : <Button kind="solid" onClick={() => allow(what)}>Allow on this Mac</Button>}</Setting>;
+  const rules = Object.entries(s.appRules).sort(([, a], [, b]) => a.name.localeCompare(b.name));
+  const rule = (id: string, leave: Leave) => void change({ appRules: { ...s.appRules, [id]: { ...s.appRules[id]!, leave } } });
+  if (able && !able.possible) return <Block title="Your apps"><Setting title="Let agents use your apps" hint="They’d try things out in your browser and other apps, the way you would."><span className="small t3">Only on a Mac so far</span></Setting></Block>;
+  const known = (machine?.agents ?? []).filter((a) => a.ready);
+  return <><Block title="Your apps">
+    <Setting title="Let agents use your apps" hint="They click and type the way you would, each with a cursor of its own. An island at the top of your screen says what they’re thinking. Click in an app yourself and the agent lets go."><Switch label="Let agents use your apps" on={s.apps} onFlip={(apps) => void change({ apps })} /></Setting>
+    {s.apps && <>
+      {able && need("press", "Accessibility", "So agents can read windows, click and type. Your Mac lists it as Orson Hands.")}
+      {able && need("see", "Screen Recording", "So agents can take a picture of the window they’re in. They can work without it.")}
+      <Setting title="Cursor speed" hint={{ slow: "Slow enough to watch every click.", even: "Quick, and you can still see what happens.", fast: "As fast as the apps can keep up." }[s.pace]}><Segs label="Cursor speed" value={s.pace} options={[["slow", "Easy to follow"], ["even", "Balanced"], ["fast", "Fastest"]]} onPick={(pace) => void change({ pace })} /></Setting>
+    </>}
+  </Block>
+  {s.apps && <Block title="Apps agents can use">
+    {rules.map(([id, r]) => <Setting key={id} title={r.name}><Segs label={r.name} value={r.leave} options={LEAVE} onPick={(leave) => rule(id, leave)} /></Setting>)}
+    <Setting title={rules.length ? "Every other app" : "Every app"} hint="Orson asks the first time an agent wants to use one in a thread."><span className="small t3">Asks you</span></Setting>
+    <Setting title="Sending, buying, posting, deleting, signing in" hint="Orson goes by the words on a button and by what the agent says it does. That catches most of it, not everything, so keep an eye on what matters."><span className="small t3">Always asks you</span></Setting>
+    <div className="set"><div>What agents never do<ul className="nevers">{NEVER.map((n) => <li key={n}><Icon name="x" size={13} />{n}</li>)}</ul></div></div>
+    {known.length > 0 && <div className="set"><div>Their cursors<p>One color for each agent, from its maker’s own branding.</p></div><span className="points">{known.map((a) => <span key={a.id}><Arrow agent={a.id} size={20} /><NameTag agent={a.id} name={a.name} /></span>)}</span></div>}
+  </Block>}</>;
+}
+const Keys = ({ label, keys }: { label: string; keys: string[] }) => <div className="line keys"><span className="grow">{label}</span><span className="line" style={{ gap: 3 }}>{keys.map((k, i) => <kbd key={i}>{k}</kbd>)}</span></div>;
 export function SettingsPage() {
   const s = use((x) => x.settings), room = use((x) => x.room), project = use((x) => x.project), [at, setAt] = useState(false);
   const mod = mac ? "⌘" : "Ctrl";
@@ -165,8 +208,9 @@ export function SettingsPage() {
       <Setting title="Agents may" hint={ACCESS[s.access][1]}><Segs label="What agents may do" value={s.access} options={(Object.keys(ACCESS) as Access[]).map((a) => [a, ACCESS[a][0]])} onPick={(access) => void change({ access })} /></Setting>
       <Setting title="Agents at the same time" hint={`Automatic is ${room.suits}, which suits this ${computer}’s memory. Local models always run one at a time.`}><Segs label="Agents at the same time" value={s.atOnce} options={[[null, "Automatic"], ...[1, 2, 3, 4, 6, 8].filter((n) => n <= room.most).map((n): [number, string] => [n, String(n)])]} onPick={(atOnce) => void change({ atOnce })} /></Setting></Block>
     <AutoRules project={project} />
+    <AppsBlock />
     <Block title="Tell me when"><Setting title="A thread finishes"><Switch label="A thread finishes" on={s.tellDone} onFlip={(tellDone) => void change({ tellDone })} /></Setting><Setting title="Tests still fail, or an agent gets stuck"><Switch label="Tests still fail, or an agent gets stuck" on={s.tellStuck} onFlip={(tellStuck) => void change({ tellStuck })} /></Setting></Block>
-    <section className="block"><header><h2>Shortcuts</h2></header><div className="card"><Keys label="New thread" keys={[mod, "N"]} /><Keys label="Search" keys={[mod, "K"]} /><Keys label="Open a project" keys={[mod, "O"]} /><Keys label="Show or hide sidebar" keys={[mod, "B"]} /><Keys label="Show or hide changes" keys={[mod, "D"]} /><Keys label="Show or hide terminal" keys={[mod, "J"]} /><Keys label="Stop the agent" keys={["esc"]} /></div></section>
+    <section className="block"><header><h2>Shortcuts</h2></header><div className="card"><Keys label="New thread" keys={[mod, "N"]} /><Keys label="Search" keys={[mod, "K"]} /><Keys label="Open a project" keys={[mod, "O"]} /><Keys label="Show or hide sidebar" keys={[mod, "B"]} /><Keys label="Show or hide changes" keys={[mod, "D"]} /><Keys label="Show or hide terminal" keys={[mod, "J"]} /><Keys label="Stop the agent" keys={["esc"]} />{s.apps && <Keys label="Stop every agent in your apps, from anywhere" keys={["esc", "esc"]} />}</div></section>
     <div className="line small t3" style={{ marginTop: 28, padding: "0 2px" }}>Orson Code {VERSION}<span className="grow" /><Button onClick={() => set({ welcome: true })}>Show the welcome again</Button><Button onClick={() => void attempt(openLicenses)}>Open source licenses</Button></div>
   </Page>;
 }

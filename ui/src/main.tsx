@@ -1,6 +1,6 @@
 import { Component, StrictMode, useEffect, useLayoutEffect, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { inApp, mac, onFull, onMenu, ready } from "./api.ts";
+import { inApp, mac, onFull, onMenu, onThread, ready } from "./api.ts";
 import { Button, Tap, Toast } from "./bits.tsx";
 import { Over } from "./Over.tsx";
 import { Agents, NewThread, ProjectPage, SettingsPage } from "./Pages.tsx";
@@ -62,6 +62,7 @@ class Net extends Component<{ children: ReactNode }, { bug: Error | null }> {
   }
 }
 
+onThread((id) => { const t = get().threads[id]; if (t && !get().welcome) go({ kind: "thread", id: t.partOf ?? id }); });
 onMenu((id) => { if (!get().welcome || id === "open") DO[id]?.(); });
 addEventListener("keydown", (e) => {
   const s = get();

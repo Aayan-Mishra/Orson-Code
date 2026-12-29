@@ -2,6 +2,9 @@
 //! calls and news between it and the interface, and does what only a desktop app can.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod desk;
+mod island;
 mod pages;
 
 use orson::types::{Look, Notice, Push, Settings, Theme};
@@ -181,6 +184,8 @@ fn main() {
                 Ok(e) => e,
                 Err(why) => { app.dialog().message(why).title("Orson Code can't open").kind(MessageDialogKind::Error).blocking_show(); std::process::exit(1); }
             };
+            #[cfg(target_os = "macos")]
+            if let Some(hands) = desk::Mac::find(&data) { hands.serve(&engine); engine.give_hands(hands); }
             let Settings { theme, look, .. } = engine.settings();
             // Without it only the command is missing out.
             match link::open(&engine, &data, &guests, true, || {}) { Ok(door) => { app.manage(door); } Err(e) => eprintln!("{e}") }
@@ -214,6 +219,7 @@ fn push_to(app: AppHandle) -> impl Fn(Push) + Send + Sync {
     move |p| {
         match &p {
             Push::Notice { notice } => tell(&app, notice),
+            Push::Desk { desk } => island::show(&app, desk),
             Push::Settings { settings } => if let Some(w) = app.get_webview_window("main") { let _ = w.set_theme(theme_of(settings.theme)); backdrop(&w, settings.look); },
             _ => {}
         }

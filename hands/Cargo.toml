@@ -1,0 +1,26 @@
+[package]
+name = "orson-hands"
+# Its own version, on purpose. macOS remembers a permission by what exactly is in the program, so
+# this one should only change when it has to.
+version = "1.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Looks at and works in other apps for Orson Code, with the permission macOS wants for that"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "NSResponder", "NSApplication", "NSEvent", "NSRunningApplication", "NSScreen", "NSWindow", "NSWorkspace", "objc2-core-graphics"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "objc2", "CFArray", "CFBase", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFURL"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "objc2", "libc", "CGEvent", "CGEventSource", "CGEventTypes", "CGRemoteOperation", "CGWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSBundle", "NSEnumerator", "NSGeometry", "NSString", "NSURL"] }
+serde_json = "1"
+
+# Windows only work on a program's first thread, and Rust's own tests run on others.
+[[test]]
+name = "window"
+harness = false
+
+[[test]]
+name = "door"
+harness = false

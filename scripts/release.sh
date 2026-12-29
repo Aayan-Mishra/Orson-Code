@@ -35,10 +35,11 @@ if [ "${1:-}" != --pack ]; then
   cargo build --release --locked -p orson-cli
   if [ $platform = macos-arm64 ]; then
     # The `orson` command goes inside the app. Tauri wants the kind of computer in the file's name.
-    # It isn't in tauri.conf.json, because then nothing would build without it.
+    # So do its hands. Neither is in tauri.conf.json, because then nothing would build without them.
     mkdir -p target/command
     cp target/release/orson "target/command/orson-$(rustc -vV | sed -n 's/^host: //p')"
-    CI=true npx tauri build --bundles app --config '{"bundle":{"externalBin":["../target/command/orson"]}}'
+    scripts/hands.sh release
+    CI=true npx tauri build --bundles app --config '{"bundle":{"externalBin":["../target/command/orson"],"macOS":{"files":{"Helpers/Orson Hands.app":"../target/hands/Orson Hands.app"}}}}'
   else CI=true npx tauri build --no-bundle; fi
 fi
 

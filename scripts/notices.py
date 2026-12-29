@@ -41,7 +41,7 @@ items = []
 host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True).stdout.split("host: ")[1].split()[0]
 meta = json.loads(subprocess.run(["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", host], capture_output=True, text=True, check=True).stdout)
 pkgs, nodes = {p["id"]: p for p in meta["packages"]}, {n["id"]: n for n in meta["resolve"]["nodes"]}
-todo, seen = [p["id"] for p in meta["packages"] if p["name"] in ("orson-code", "orson-cli")], set()
+todo, seen = [p["id"] for p in meta["packages"] if p["name"] in ("orson-code", "orson-cli", "orson-hands")], set()
 while todo:  # Only what's linked in: build and test tools don't ship.
     i = todo.pop()
     if i in seen: continue

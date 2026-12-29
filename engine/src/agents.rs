@@ -33,6 +33,10 @@ pub struct Result_ {
     pub reply: String,
     /// What it said, when that was meant for Orson and not for the user.
     pub said: Vec<String>,
+    /// Its login ran out while it was at work.
+    pub ran_out: bool,
+    /// It hadn't said or done anything yet.
+    pub quiet: bool,
 }
 
 pub struct Ask<'a> {
@@ -222,6 +226,17 @@ impl Agent {
     /// Files named in the user's own command for it. Built-in ones are always found by name.
     pub fn programs(&self) -> Vec<std::path::PathBuf> {
         match self { Agent::Custom(c) => c.command.iter().map(std::path::PathBuf::from).filter(|p| p.is_absolute()).collect(), _ => vec![] }
+    }
+    /// Whether it can only read its login from behind the sandbox, and so can't save a new one when
+    /// the old one runs out. The keychain is one file with all of the user's passwords, so it stays closed.
+    fn needs_renewing(&self) -> bool { cfg!(target_os = "macos") && matches!(self, Agent::Claude) }
+    /// Have it renew its login out here. It does that by itself when it's asked whether it's signed in,
+    /// and only when it's time. That takes a moment and sends no message to a model.
+    pub fn renew(&self) { if self.needs_renewing() { quick(&["claude", "auth", "status"], 15); } }
+    /// Whether an error means that it's time for that.
+    pub fn ran_out(&self, error: &str) -> bool {
+        let e = error.to_lowercase();
+        self.needs_renewing() && e.contains("save to the keychain") && ["refresh", "login"].iter().any(|s| e.contains(s))
     }
     /// Whether an error means the earlier conversation is gone.
     pub fn forgot(&self, error: &str) -> bool {

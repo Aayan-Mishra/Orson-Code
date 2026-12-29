@@ -205,6 +205,7 @@ impl Chat {
             Kind::Text => { self.live.clear(); let l = markdown(&e.body, self.most()); if !l.is_empty() { self.put(Block::Other, l); } }
             Kind::Tool => { let (verb, rest) = title.split_once(' ').unwrap_or((title.as_str(), "")); let l = step(line!["  ", DIM format!("{verb} "), rest]); self.put(Block::Steps, vec![l]); }
             Kind::Vm => { let l = step([if e.ok == Some(false) { line!["  ", RED "✗ "] } else { line!["  ", GREEN "✓ "] }, line![title, DIM "  in a VM"]].concat()); self.put(Block::Steps, vec![l]); }
+            Kind::App => { let l = step([if e.ok == Some(false) { line!["  ", RED "✗ "] } else { line!["  ", GREEN "✓ "] }, line![title]].concat()); self.put(Block::Steps, vec![l]); }
             Kind::Check => {
                 let ok = e.ok == Some(true);
                 let n = tally(&e.body, ok).unwrap_or(if ok { "passed" } else { "failed" }.into());

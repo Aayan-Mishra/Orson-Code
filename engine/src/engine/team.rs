@@ -135,19 +135,50 @@ impl Engine {
 
     // ---- Doing the parts
 
+    /// The parts of a team that was stopped, if all the user says now is to go on. The rest of them
+    /// would otherwise never be done, and the lead would have to answer without them.
+    pub(super) fn left_over(&self, t: &Thread, n: u32, m: &Message) -> Vec<Part> {
+        if m.from.is_some() || !goes_on(&m.text) { return vec![]; }
+        t.turns.iter().rev().find(|x| x.n < n && !x.undone).filter(|x| x.outcome == Some(Outcome::Stopped) && x.parts.iter().any(|p| p.state == PartState::Stopped)).map(|x| x.parts.clone()).unwrap_or_default()
+    }
+    /// Everyone but the lead who had a part.
+    pub(super) fn members_of(&self, parts: &[Part], lead: &str) -> Vec<Member> {
+        let mut all: Vec<Member> = vec![];
+        for t in parts.iter().filter_map(|p| self.thread(&p.id).ok()) { if t.agent != lead && all.iter().all(|m| m.agent != t.agent) { all.push(Member { agent: t.agent, model: t.model }); } }
+        all
+    }
+    /// Get a stopped part going again, with its own files and conversation. What's finished stays that way.
+    fn pick_up(&self, j: &Job, p: Part, lead: &str) -> Res<Part> {
+        if p.state != PartState::Stopped { return Ok(p); }
+        let t = self.thread(&p.id)?;
+        let done = t.turns.last().map_or(0, |x| x.n);
+        let p = Part { error: None, clashes: 0, clashing: vec![], ..p };
+        // It was finished, only nobody had looked at it yet.
+        if t.turns.last().is_some_and(|x| x.outcome == Some(Outcome::Done)) { return Ok(Part { state: PartState::Working, handled: done - 1, ..p }); }
+        let text = if done > 0 { CARRY_ON } else if p.brief.is_empty() { &p.job } else { &p.brief };
+        let m = Message { text: text.into(), agent: t.agent.clone(), model: t.model.clone(), access: j.m.access, team: vec![], from: Some(Sender { name: lead.into(), thread: None, wants_answer: false }) };
+        let there = self.data_dir.join("worktrees").join(&t.id).exists();
+        self.edit(&t.id, |t| { t.queue = vec![m]; t.ready &= there; })?;
+        Ok(Part { state: PartState::Waiting, handled: done, ..p })
+    }
+
     /// See the parts through, and return what to tell the lead afterwards.
-    pub(super) fn teamwork(&self, j: &Job, b: &Bounds, snaps: &Snapshots, base: &str, drafts: Vec<Draft>) -> Res<String> {
+    pub(super) fn teamwork(&self, j: &Job, b: &Bounds, snaps: &Snapshots, base: &str, plan: Plan) -> Res<String> {
         let lead = Agent::find(&j.m.agent, &self.data_dir)?.name().to_string();
         let start = snaps.take(base, &new_ref(j.id, j.n), &j.m.text)?;
         self.keep(j.id, &b.project, base, &start)?;
         let check = self.thread(j.id)?.check;
-        let mut parts = vec![];
+        let (drafts, left) = match plan { Plan::New(d) => (d, vec![]), Plan::Left(p) => (vec![], p) };
+        let mut parts = left.into_iter().map(|p| self.pick_up(j, p, &lead)).collect::<Res<Vec<_>>>()?;
+        // What they had already used up counted the first time.
+        let used = |t: &Thread| t.turns.iter().fold((0, 0.0), |a, t| (a.0 + t.tokens, a.1 + t.cost));
+        let before = parts.iter().filter_map(|p| self.thread(&p.id).ok()).map(|t| used(&t)).fold((0, 0.0), |a, t| (a.0 + t.0, a.1 + t.1));
         for d in drafts {
             let from = Some(Sender { name: lead.clone(), thread: None, wants_answer: false });
-            let brief = Message { text: d.brief, agent: d.member.agent, model: d.member.model, access: j.m.access, team: vec![], from };
+            let brief = Message { text: d.brief.clone(), agent: d.member.agent, model: d.member.model, access: j.m.access, team: vec![], from };
             let t = self.make_thread(j.p, &brief, Place::Worktree, check.clone(), &start.commit, Some((j.id, &d.job)))?;
             self.edit(&t.id, |t| t.queue.push(brief))?;
-            parts.push(Part { id: t.id, job: d.job, needs: d.needs, state: PartState::Waiting, error: None, handled: 0, clashes: 0, clashing: vec![] });
+            parts.push(Part { id: t.id, job: d.job, brief: d.brief, needs: d.needs, state: PartState::Waiting, error: None, handled: 0, clashes: 0, clashing: vec![] });
         }
         self.edit_turn(j.id, j.n, |t| t.parts = parts)?;
         let w = Work { j, b, snaps, base };
@@ -159,8 +190,8 @@ impl Engine {
         let threads: Vec<(Part, Thread)> = self.parts(j.id, j.n)?.into_iter().filter_map(|p| { let t = self.thread(&p.id).ok()?; Some((p, t)) }).collect();
         // Their work is in commits by now. The folders only take up space.
         for (_, t) in &threads { self.tidy(&b.project, &t.id); }
-        let (tokens, cost) = threads.iter().flat_map(|t| &t.1.turns).fold((0, 0.0), |a, t| (a.0 + t.tokens, a.1 + t.cost));
-        self.edit_turn(j.id, j.n, |t| { t.tokens += tokens; t.cost += cost; })?;
+        let (tokens, cost) = threads.iter().map(|t| used(&t.1)).fold((0, 0.0), |a, t| (a.0 + t.0, a.1 + t.1));
+        self.edit_turn(j.id, j.n, |t| { t.tokens += tokens - before.0; t.cost += (cost - before.1).max(0.0); })?;
         r?;
         self.wrap_up(j, &threads, &mail)
     }
@@ -180,7 +211,8 @@ impl Engine {
                             self.edit_part(id, n, &p.id, |p| { p.state = PartState::Failed; p.error = Some(format!("It needed part {k}, which wasn't finished.")); })?;
                         } else if p.needs.iter().all(|k| matches!(state(k), PartState::Joined | PartState::Stopped)) {
                             let now = self.thread(id)?.commit.ok_or("The team has nothing to start from")?;
-                            self.edit(&p.id, |t| t.base = now)?;
+                            // One that goes on has its own work, and catches up with the rest by itself.
+                            self.edit(&p.id, |t| if t.turns.is_empty() { t.base = now })?;
                             self.edit_part(id, n, &p.id, |p| p.state = PartState::Working)?;
                             self.wake(&p.id, &mut self.running.hold());
                         },
@@ -403,7 +435,7 @@ impl Engine {
             format!("  {}. {} ({who}): {state}", i + 1, p.job)
         }).collect();
         Ok(vec![
-            format!("You are one of a team. The user asked: {}", clip_to(&turn.prompt, 3_000)),
+            format!("You are one of a team. The user asked: {}", clip_to(&main.turns.iter().find(|x| x.parts.iter().any(|p| p.id == id)).unwrap_or(turn).prompt, 3_000)),
             format!("The parts:\n{}", list.join("\n")),
             "Do your own part and leave the others alone, even if something of theirs is missing. Go by what was agreed above. Finished parts are merged for you.".into(),
             "If someone has to know something, like a bug in their part or a name you had to change, run: orson-team tell <part number> '<message>'. To ask something, use ask instead of tell. The answer comes as a new message after you finish, so carry on without it. Only write when it matters.".into(),
@@ -430,6 +462,16 @@ impl Engine {
         };
         Ok(out)
     }
+}
+
+/// Where a team starts from: a plan the lead just made, or the parts of one that was stopped.
+pub(super) enum Plan { New(Vec<Draft>), Left(Vec<Part>) }
+/// What the island's button says for the user.
+pub(super) const CARRY_ON: &str = "Carry on where you left off.";
+/// Whether that's all a message says.
+fn goes_on(text: &str) -> bool {
+    let t = text.trim().trim_end_matches(['.', '!']).trim().to_lowercase();
+    ["carry on", "continue", "go on", "keep going", "resume", "pick up"].iter().any(|s| t.strip_prefix(s).is_some_and(|rest| matches!(rest.trim(), "" | "please" | "where you left off" | "from where you left off" | "where you stopped")))
 }
 
 pub(super) fn clip_to(s: &str, most: usize) -> String { if s.len() > most { format!("{}\n[…]", proc::head(s, most)) } else { s.into() } }

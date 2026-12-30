@@ -7,6 +7,12 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 from=$(cd "$1" && pwd); version=$(sed -n 's/^version=//p' "$from/latest.txt"); orson="$HOME/.local/bin/orson"
 step() { printf '\n== %s\n' "$*"; }
+step "Handing over in Git Bash on Windows, with stand-ins"
+pretend=$(mktemp -d); mkdir "$pretend/bin"
+printf '#!/bin/sh\necho MINGW64_NT-10.0\n' > "$pretend/bin/uname"; printf '#!/bin/sh\necho "$2"\n' > "$pretend/bin/cygpath"
+printf '#!/bin/sh\necho "$TMP|$TEMP|$OS|$USERPROFILE|$LOCALAPPDATA|$APPDATA"; echo "$*"\n' > "$pretend/bin/powershell.exe"; chmod +x "$pretend"/bin/*
+handed=$(TMP=a TEMP=b OS=c USERPROFILE=d LOCALAPPDATA=e APPDATA=f PATH="$pretend/bin:$PATH" bash install.sh --check </dev/null); echo "$handed"
+[ "$(head -1 <<<"$handed")" = "a|b|c|d|e|f" ]; grep -q 'install.ps1.* -check$' <<<"$handed"
 step "Only looking"
 bash install.sh --check --from "$from"; [ ! -e "$orson" ]
 step "In a terminal, saying yes to what it needs"

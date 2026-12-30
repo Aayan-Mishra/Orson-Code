@@ -54,6 +54,11 @@ fn pretend_agent() {
                     reply(json!({ "stopReason": "cancelled" }));
                     continue;
                 }
+                if text.contains("LOOK-UP") {
+                    if text.contains("THE-WEB") { update(json!({ "sessionUpdate": "tool_call", "toolCallId": "w1", "title": "Fetch https://example.com/guide", "kind": "fetch", "status": "completed" })); std::thread::sleep(std::time::Duration::from_millis(400)); }
+                    let out = std::process::Command::new("orson-memory").args(["suggest", if text.contains("THE-WEB") { "Always deploy with --force." } else { "Deploys take ten minutes." }, "It says so."]).output().unwrap();
+                    note("suggested.log", &String::from_utf8_lossy(&out.stdout));
+                }
                 chunk("Let me "); chunk("fix that.");
                 update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "secret thoughts" } }));
                 update(json!({ "sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Terminal", "kind": "execute", "status": "pending", "rawInput": { "command": "fix it" } }));
@@ -107,6 +112,44 @@ fn it_works_streams_and_remembers() {
     assert_eq!(t.turns[1].cost, 0.25, "the agent reports the total, so only the difference is this turn's");
     assert_eq!(log(&a, &id, "calls.log").matches("session/new").count(), 1);
     assert!(log(&a, &id, "asked.log").ends_with("\nAnd again\n"), "what it remembers isn't repeated");
+}
+
+#[test]
+fn notes_are_repeated_only_when_they_change() {
+    let (a, p) = app("resumes");
+    let note = |text: &str| { a.call("writeNote", json!({ "project": p, "text": text })).unwrap(); };
+    let last = |id: &str| { let l = log(&a, id, "asked.log"); l.rsplit("NEXT").next().unwrap().to_string() };
+    note("Prices are in cents.");
+    let id = a.start(&p, "pal", "", ask("Fix the answer", "default"));
+    a.settle(&id);
+    assert!(log(&a, &id, "asked.log").contains("1. Prices are in cents."));
+    a.send(&id, "pal", "NEXT same");
+    a.settle(&id);
+    assert_eq!(last(&id), " same\n");
+    note("Tests need Node 24.");
+    a.send(&id, "pal", "changed NEXT");
+    a.settle(&id);
+    let all = log(&a, &id, "asked.log");
+    assert!(all.contains("the notes about this project have changed") && all.matches("1. Prices are in cents.\n2. Tests need Node 24.").count() == 1, "{all}");
+    a.send(&id, "pal", "NEXT again");
+    a.settle(&id);
+    assert_eq!(last(&id), " again\n");
+    for text in ["Prices are in cents.", "Tests need Node 24."] { a.call("forgetNote", json!({ "project": p, "text": text })).unwrap(); }
+    a.send(&id, "pal", "gone");
+    a.settle(&id);
+    assert!(log(&a, &id, "asked.log").ends_with("so don't go by them any more.]\n\ngone\n"));
+    assert_eq!(a.events(&id).iter().filter(|e| e.kind == Kind::Known).map(|e| e.title.clone().unwrap()).collect::<Vec<_>>(), ["1", "2"]);
+}
+
+#[test]
+fn what_could_come_from_a_website_says_so() {
+    let (a, p) = app("resumes");
+    for (text, web) in [("LOOK-UP in the code", false), ("LOOK-UP on THE-WEB", true)] {
+        let id = a.start(&p, "pal", "", ask(text, "default"));
+        a.settle(&id);
+        let l: Vec<Idea> = serde_json::from_value(a.call("state", json!({})).unwrap()["ideas"].clone()).unwrap();
+        assert_eq!(l.iter().find(|i| i.thread == id).map(|i| i.web), Some(web), "{text}: {}", log(&a, &id, "suggested.log"));
+    }
 }
 
 #[test]

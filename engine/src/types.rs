@@ -159,7 +159,7 @@ pub struct FileStat { pub path: String, pub status: String, pub added: u32, pub 
 /// An agent's own memory of a thread, and the last turn it saw.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Session { pub id: String, pub turn: u32, #[serde(default)] pub spent: f64, /** It has been told it can use the user's apps. */ #[serde(default)] pub apps: bool }
+pub struct Session { pub id: String, pub turn: u32, #[serde(default)] pub spent: f64, /** It has been told it can use the user's apps. */ #[serde(default)] pub apps: bool, /** Which notes about the project it has heard. */ #[serde(default)] pub notes: String }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -227,7 +227,7 @@ pub struct Thread {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Kind { User, Text, Tool, Vm, /** In one of the user's apps. */ App, Check, Retry, Error, Note, /** One agent to another. */ Peer, /** A part's work going into the team's. */ Join }
+pub enum Kind { User, /** The notes an agent got before it started. */ Known, Text, Tool, Vm, /** In one of the user's apps. */ App, Check, Retry, Error, Note, /** One agent to another. */ Peer, /** A part's work going into the team's. */ Join }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -332,6 +332,10 @@ pub struct Settings {
     pub at_once: Option<usize>,
     pub tell_done: bool,
     pub tell_stuck: bool,
+    /// Whether there's a newer Orson. Finding out takes a look at its releases once a day.
+    pub tell_new: bool,
+    /// Agents may suggest notes about a project.
+    pub learn: bool,
     /// Agents may work in the user's apps at all.
     pub apps: bool,
     /// What was decided about each app, by its id. Orson asks about the others.
@@ -339,8 +343,34 @@ pub struct Settings {
     pub pace: Pace,
 }
 impl Default for Settings {
-    fn default() -> Self { Settings { theme: Theme::System, look: Look::Graphite, wrap: true, agent: None, auto: BTreeMap::new(), access: Access::Write, at_once: None, tell_done: true, tell_stuck: true, apps: false, app_rules: BTreeMap::new(), pace: Pace::Even } }
+    fn default() -> Self { Settings { theme: Theme::System, look: Look::Graphite, wrap: true, agent: None, auto: BTreeMap::new(), access: Access::Write, at_once: None, tell_done: true, tell_stuck: true, tell_new: true, learn: true, apps: false, app_rules: BTreeMap::new(), pace: Pace::Even } }
 }
+/// Something an agent thinks every agent in its project should know. None of them hears it unless the user keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Idea {
+    pub id: String,
+    pub project_id: String,
+    /// Where it came up, and what that was called.
+    pub thread: String,
+    pub turn: u32,
+    pub title: String,
+    pub agent: String,
+    pub agent_name: String,
+    pub text: String,
+    pub why: String,
+    pub at: i64,
+    /// The agent had been on the web or in someone's messages, where anyone can leave it a note like this.
+    pub web: bool,
+    /// The note this would take the place of, and who that was by.
+    pub instead: Option<String>,
+    pub was_by: Option<String>,
+    pub said: Said,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Said { Waiting, Kept, Dropped }
+
 /// What `at_once` can be.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct Room { pub suits: usize, pub most: usize }
@@ -447,4 +477,9 @@ pub enum Push {
     Setups { setups: Vec<Setup> },
     Notice { notice: Notice },
     Desk { desk: Desk },
+    Idea { idea: Idea },
+    /// The notes about a project have changed.
+    Notes { project: String },
+    /// There's a newer Orson, or this one is the latest after all.
+    Newer { version: Option<String> },
 }

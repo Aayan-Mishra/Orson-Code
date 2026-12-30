@@ -2,15 +2,19 @@
 
 mod auto;
 mod desk;
+pub mod memory;
+mod newer;
 pub mod team;
 
 use auto::AUTO;
+pub use newer::LIST as RELEASES;
 use crate::Hold;
 use crate::acp;
 use crate::agents::{self, Agent, Ask, Item, Result_};
 use crate::git::{self, Res, Snap, Snapshots};
 use crate::local::MEMORY;
 use crate::models::{Offer, describe, without_provider};
+use crate::notes::Known;
 use crate::proc::{self, Cancel, Run, strip_ansi, tail};
 use crate::sandbox::{self, Bounds, Guard, Profile, SANDBOX, confine};
 use crate::store::Store;
@@ -46,7 +50,7 @@ const APPS: &str = "You can look at and work in the apps on the user's computer,
 fn now() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64) }
 
 #[derive(Default)]
-struct State { projects: BTreeMap<String, Project>, threads: BTreeMap<String, Thread>, machine: Option<Machine> }
+struct State { projects: BTreeMap<String, Project>, threads: BTreeMap<String, Thread>, ideas: BTreeMap<String, Idea>, machine: Option<Machine> }
 
 pub type PushFn = Arc<dyn Fn(Push) + Send + Sync>;
 pub struct Engine {
@@ -87,6 +91,9 @@ pub struct Engine {
     sites: Sites,
     /// Agents in the user's other apps.
     desk: desk::Counter,
+    newer: Mutex<newer::Newer>,
+    /// Held while changing notes. Locked before `state`, never after it.
+    noting: Mutex<()>,
 }
 
 /// One message being worked on.
@@ -118,6 +125,16 @@ pub enum Call {
     Show { project: String, commit: String },
     Files { project: String },
     Standings { project: String },
+    /// What agents know about a project, and the file that's in.
+    Notes { project: String },
+    /// Keep what an agent suggested, perhaps in other words.
+    KeepIdea { id: String, #[serde(default)] text: Option<String> },
+    DropIdea { id: String },
+    /// Take back either of those.
+    AskAgain { id: String },
+    /// A new note, or another text for the one that says `was`.
+    WriteNote { project: String, text: String, #[serde(default)] was: Option<String> },
+    ForgetNote { project: String, text: String },
     /// Who Auto would give each kind of task.
     Picks { project: String },
     /// Without a check it gets the project's own.
@@ -161,7 +178,7 @@ pub enum Call {
 impl Engine {
     pub fn start(data_dir: PathBuf, helper: PathBuf, push: PushFn) -> Res<Arc<Engine>> {
         let e = |e: std::io::Error| format!("Couldn't set up {}: {e}", data_dir.display());
-        for d in ["worktrees", "tmp", "index", "bin", "cache", "setup"] { std::fs::create_dir_all(data_dir.join(d)).map_err(e)?; }
+        for d in ["worktrees", "tmp", "index", "bin", "cache", "setup", "memory"] { std::fs::create_dir_all(data_dir.join(d)).map_err(e)?; }
         let data_dir = os::real(&data_dir).map_err(e)?;
         // Conversations and code are in here, and other people may use this computer.
         os::private(&data_dir).map_err(e)?;
@@ -170,11 +187,12 @@ impl Engine {
         if !(0..20).any(|_| lock.try_lock().is_ok() || { std::thread::sleep(Duration::from_millis(50)); false }) { return Err("Orson Code is already open".into()); }
         proc::sweep();
         let _ = std::fs::remove_dir_all(data_dir.join("vm"));
-        for tool in ["vm", "team", "apps"] { os::write_command(&data_dir.join("bin"), &format!("orson-{tool}"), &helper, tool).map_err(e)?; }
+        for tool in ["vm", "team", "apps", "memory"] { os::write_command(&data_dir.join("bin"), &format!("orson-{tool}"), &helper, tool).map_err(e)?; }
 
         let store = Store::open(&data_dir)?;
         let mut state = State::default();
         for p in store.projects()? { state.projects.insert(p.id.clone(), p); }
+        for i in store.ideas()? { state.ideas.insert(i.id.clone(), i); }
         for mut t in store.threads()? {
             // A turn cut off by a crash or a restart can't be picked up halfway.
             // Parts that hadn't started don't start on their own either.
@@ -199,7 +217,7 @@ impl Engine {
         Ok(Arc::new_cyclic(|me| Engine {
             me: me.clone(), data_dir, helper, push, store: Mutex::new(store), state: Mutex::new(state), running: Mutex::default(),
             lanes: Slots::new(settings.at_once.unwrap_or(suits).clamp(1, MOST_AT_ONCE)), suits, settings: Mutex::new(settings), setups: Mutex::default(), signed_out: Mutex::default(), watching: Mutex::default(),
-            teams: Mutex::default(), local: Slots::new(1), terms: Terms::default(), probing: Mutex::new(0), asked: AtomicU64::new(0), _lock: lock, offered: Mutex::default(), asking: Mutex::default(), resting: Mutex::default(), sites: Sites::default(), desk: desk::Counter::default(),
+            teams: Mutex::default(), local: Slots::new(1), terms: Terms::default(), probing: Mutex::new(0), asked: AtomicU64::new(0), _lock: lock, offered: Mutex::default(), asking: Mutex::default(), resting: Mutex::default(), sites: Sites::default(), desk: desk::Counter::default(), newer: Mutex::default(), noting: Mutex::default(),
         }))
     }
     fn arc(&self) -> Arc<Engine> { self.me.upgrade().expect("the engine is running") }
@@ -225,8 +243,8 @@ impl Engine {
             Call::State {} => {
                 let s = self.state.hold();
                 out(json!({
-                    "projects": s.projects.values().collect::<Vec<_>>(), "threads": s.threads.values().collect::<Vec<_>>(), "machine": s.machine,
-                    "settings": *self.settings.hold(), "room": Room { suits: self.suits, most: MOST_AT_ONCE }, "setups": self.setups.hold().values().collect::<Vec<_>>(),
+                    "projects": s.projects.values().collect::<Vec<_>>(), "threads": s.threads.values().collect::<Vec<_>>(), "machine": s.machine, "ideas": s.ideas.values().collect::<Vec<_>>(),
+                    "settings": *self.settings.hold(), "room": Room { suits: self.suits, most: MOST_AT_ONCE }, "setups": self.setups.hold().values().collect::<Vec<_>>(), "newer": self.newer_version(),
                 }))
             }
             // The user may have signed in somewhere else, so give those the benefit of the doubt.
@@ -245,6 +263,12 @@ impl Engine {
             Call::Show { project, commit } => out(git::show(Path::new(&self.project(&project)?.path), &commit)?),
             Call::Files { project } => out(git::files(Path::new(&self.project(&project)?.path))?),
             Call::Standings { project } => out(self.standings(&project)),
+            Call::Notes { project } => self.notes(&project),
+            Call::KeepIdea { id, text } => out(self.keep_idea(&id, text)?),
+            Call::DropIdea { id } => out(self.drop_idea(&id)?),
+            Call::AskAgain { id } => out(self.ask_again(&id)?),
+            Call::WriteNote { project, text, was } => out(self.write_note(&project, &text, was)?),
+            Call::ForgetNote { project, text } => out(self.forget_note(&project, &text)?),
             Call::Picks { project } => out(self.picks(&project)?),
             Call::NewThread { project, message, place, check } => out(self.new_thread(&project, Message { from: None, ..message }, place, check)?),
             Call::Send { thread, message } => {
@@ -383,10 +407,11 @@ impl Engine {
         self.store.hold().save_settings(&new)?;
         // Agents already at work carry on. The new number counts from the next one.
         self.lanes.resize(new.at_once.unwrap_or(self.suits));
-        *s = new.clone();
+        let told = std::mem::replace(&mut *s, new.clone()).tell_new;
         (self.push)(Push::Settings { settings: new.clone() });
         drop(s);
         if !new.apps { self.clear_desk(); }
+        if new.tell_new != told { self.tell_newer(new.tell_new); }
         Ok(new)
     }
 
@@ -536,10 +561,11 @@ impl Engine {
     }
     /// Forget a project and its threads. The user's folder is left alone.
     fn remove_project(&self, id: &str) -> Res<()> {
-        self.project(id)?;
+        let p = self.project(id)?;
         let threads: Vec<String> = self.state.hold().threads.values().filter(|t| t.project_id == id && t.part_of.is_none()).map(|t| t.id.clone()).collect();
         for t in threads { self.delete(&t)?; }
         self.store.hold().delete("projects", id)?;
+        self.drop_memory(&p);
         let mut s = self.state.hold();
         s.projects.remove(id);
         Ok(())
@@ -873,7 +899,16 @@ impl Engine {
     }
     /// Ask the agent, and note what it cost and how to carry on with it.
     fn consult(&self, j: &Job, b: &Bounds, ask: &str, retry: bool, aside: bool) -> Res<Result_> {
-        let go = || self.ask(j, b, &self.compose(j.id, j.n, j.p, ask, retry)?, aside);
+        let known = self.known(j.p);
+        let told = std::cell::Cell::new(false);
+        let go = || {
+            let (prompt, tell) = self.compose(j.id, j.n, j.p, ask, retry, &known)?;
+            if tell && known.count > 0 && !retry && !told.get() { self.log(j.id, j.n, Kind::Known, Some(known.count.to_string()), known.list.trim_end(), None); }
+            told.set(told.get() || tell);
+            self.ask(j, b, &prompt, aside)
+        };
+        // Someone who wasn't told this time still goes by what they heard before.
+        let heard = |t: &Thread| if told.get() { known.mark.clone() } else { t.sessions.get(&j.m.agent).map(|s| s.notes.clone()).unwrap_or_default() };
         let mut r = go()?;
         if r.lost && !j.cancel.cancelled() {
             // Its memory of this thread is gone. The thread itself isn't, so start it over with that.
@@ -886,7 +921,7 @@ impl Engine {
             r = match &first.session {
                 Some(s) if !first.quiet => {
                     let apps = self.apps_on(j.m.access);
-                    self.edit(j.id, |t| t.sessions.insert(j.m.agent.clone(), Session { id: s.clone(), turn: j.n, spent: 0.0, apps }))?;
+                    self.edit(j.id, |t| { let notes = heard(t); t.sessions.insert(j.m.agent.clone(), Session { id: s.clone(), turn: j.n, spent: 0.0, apps, notes }) })?;
                     self.ask(j, b, "Your sign-in ran out while you were working. It's been renewed. Carry on where you stopped.", aside)?
                 }
                 _ => go()?,
@@ -898,10 +933,11 @@ impl Engine {
         let apps = self.apps_on(j.m.access);
         self.edit(j.id, |t| {
             // Once it knows, it knows.
+            let notes = heard(t);
             let apps = apps || t.sessions.get(&j.m.agent).is_some_and(|s| s.apps);
             let old = t.sessions.get(&j.m.agent).filter(|s| Some(&s.id) == r.session.as_ref()).map_or(0.0, |s| s.spent);
             let spent = r.spent.unwrap_or(old);
-            if let Some(s) = &r.session { t.sessions.insert(j.m.agent.clone(), Session { id: s.clone(), turn: j.n, spent, apps }); }
+            if let Some(s) = &r.session { t.sessions.insert(j.m.agent.clone(), Session { id: s.clone(), turn: j.n, spent, apps, notes }); }
             if let Some(t) = t.turns.last_mut() { t.tokens += r.tokens; t.cost += r.cost + if spent >= old { spent - old } else { spent }; }
         })?;
         Ok(r)
@@ -924,12 +960,12 @@ impl Engine {
         Ok(changed)
     }
 
-    /// What the agent needs to know, given what it already remembers.
-    fn compose(&self, id: &str, n: u32, p: &Project, ask: &str, retry: bool) -> Res<String> {
+    /// What the agent needs to know, given what it already remembers. Also says whether the notes about the project are part of it.
+    fn compose(&self, id: &str, n: u32, p: &Project, ask: &str, retry: bool, known: &Known) -> Res<(String, bool)> {
         let t = self.thread(id)?;
         let turn = t.turns.last().ok_or("No message to answer")?;
         let session = t.sessions.get(&turn.agent).filter(|_| Agent::find(&turn.agent, &self.data_dir).is_ok_and(|a| a.remembers()));
-        if retry && session.is_some_and(|s| s.turn == n) { return Ok(ask.into()); }
+        if retry && session.is_some_and(|s| s.turn == n) { return Ok((ask.into(), false)); }
         let missed = self.history(&t, session.map_or(0, |s| s.turn), n)?;
         let access = |a| if a == Access::Read { "You can look at anything here, but you can't change files. Answer or propose, and leave the changing for later." } else { "You can change files here." };
         if let Some(s) = session {
@@ -939,7 +975,10 @@ impl Engine {
             if last.is_some_and(|a| (a == Access::Read) != (turn.access == Access::Read)) { out += &format!("[Orson: {}]\n\n", access(turn.access)); }
             // It was turned on after this began.
             if self.apps_on(turn.access) && !s.apps { out += &format!("[Orson: {APPS}]\n\n"); }
-            return Ok(out + ask);
+            let news = s.notes != known.mark;
+            if news && known.count == 0 { out += "[Orson: the user deleted the notes about this project, so don't go by them any more.]\n\n"; }
+            else if news { out += &format!("[Orson: the notes about this project have changed. This is all of them now. {}]\n\n", Engine::tell_known(known)); }
+            return Ok((out + ask, news));
         }
         let mut notes = vec![
             if t.place == Place::Worktree { "You are in your own copy of the project." } else { "You are in the user's own project folder." }.to_string(),
@@ -953,11 +992,13 @@ impl Engine {
             if vm::ready() { notes.push(format!("For anything risky or destructive, or that needs software installed, use a throwaway Linux machine: orson-vm '<command>'. It gets a copy of this folder at /work (image: {}) and is deleted afterwards, so chain steps with &&.", p.vm_image)); }
         }
         if self.apps_on(turn.access) { notes.push(APPS.into()); }
+        notes.extend(self.suggesting());
         if let Some(team) = &t.part_of { notes.extend(self.team_notes(team, id)?); }
         let mut out = String::new();
         if !missed.is_empty() { out += &format!("This conversation is already under way. So far:\n\n{missed}\n---\n\n"); }
         if retry { out += &format!("{}\n\nYou already started on that. {ask}", turn.prompt); } else { out += ask; }
-        Ok(format!("{out}\n\n---\nNotes from Orson, the app you are running in:\n- {}", notes.join("\n- ")))
+        if known.count > 0 { out += &format!("\n\n---\n{}", Engine::tell_known(known)); }
+        Ok((format!("{out}\n\n---\nNotes from Orson, the app you are running in:\n- {}", notes.join("\n- ")), true))
     }
     /// The conversation between two turns, in brief.
     fn history(&self, t: &Thread, after: u32, before: u32) -> Res<String> {
@@ -1012,6 +1053,10 @@ impl Engine {
         if thread.part_of.is_some() {
             let (e, thread, socket) = (self.arc(), id.to_string(), b.tmp.join("team.sock"));
             open("ORSON_TEAM_SOCKET", Broker::listen(socket.clone(), move |conn| { let _ = e.answer(&thread, conn); }).map_err(|e| format!("This agent can't write to the others: {e}")), socket);
+        }
+        {
+            let (e, thread, who, socket) = (self.arc(), id.to_string(), m.agent.clone(), b.tmp.join("memory.sock"));
+            open("ORSON_MEMORY_SOCKET", Broker::listen(socket.clone(), move |conn| { let _ = e.answer_memory(&thread, n, &who, conn); }).map_err(|e| format!("This agent can't suggest notes: {e}")), socket);
         }
         if self.apps_on(m.access) && !aside {
             let (e, thread, socket, tmp, access, cancel) = (self.arc(), id.to_string(), b.tmp.join("apps.sock"), b.tmp.clone(), m.access, cancel.clone());

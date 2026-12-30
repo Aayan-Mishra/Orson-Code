@@ -1,16 +1,16 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { call, mac, openLicenses } from "./api.ts";
-import { Button, Face, Field, Icon, Logo, Menu, NEED, Option, Row, Segs, Setting, Switch, Tap, bytes, modelName, shortModel, span, tilde, useLight } from "./bits.tsx";
+import { Button, Face, Field, Icon, Logo, Menu, NEED, Option, Row, Segs, Setting, Switch, Tap, bytes, modelName, plural, shortModel, span, tilde, useLight } from "./bits.tsx";
 import { Arrow, NameTag } from "./cursors.tsx";
 import { ACCESS, Box, Chip, Picker, ProjectMenu, TASKS, usePicks } from "./Box.tsx";
-import { attempt, change, defaultTeam, editProject, fixIt, get, go, keep, loadStandings, openProject, recolor, removeProject, saved, set, use } from "./store.ts";
+import { attempt, change, defaultTeam, editProject, fixIt, get, go, keep, loadNotes, loadStandings, openProject, recolor, removeProject, saved, set, use } from "./store.ts";
 import type { Able, Access, AgentInfo, Check, Checkout, Fix, Leave, Look, Machine, Member, Place, Project, Task, Thread } from "./types.ts";
 
 import "./cursors.css";
 
 export const Bar = () => <header className="bar" data-tauri-drag-region />;
-const Page = ({ children }: { children: ReactNode }) => <main className="main"><Bar /><div className="scroll pages"><div>{children}</div></div></main>;
-const Block = ({ title, note, children, end }: { title: string; note?: string; children: ReactNode; end?: ReactNode }) => <section className="block"><header><h2>{title}</h2><span className="cut grow t3">{note}</span>{end}</header><div className="card">{children}</div></section>;
+export const Page = ({ children }: { children: ReactNode }) => <main className="main"><Bar /><div className="scroll pages"><div>{children}</div></div></main>;
+export const Block = ({ title, note, children, end }: { title: string; note?: string; children: ReactNode; end?: ReactNode }) => <section className="block"><header><h2>{title}</h2><span className="cut grow t3">{note}</span>{end}</header><div className="card">{children}</div></section>;
 export const computer = mac ? "Mac" : "computer";
 
 // ---- New thread
@@ -103,6 +103,8 @@ export function Agents() {
 
 export function ProjectPage({ p }: { p: Project }) {
   const limits = use((s) => s.machine?.sandbox.limits);
+  const known = use((s) => s.notes[p.id]?.notes.length ?? 0);
+  useEffect(() => void loadNotes(p.id), [p.id]);
   const rows = use((s) => s.standings[p.id]), vm = use((s) => s.machine?.vm), threads = use((s) => s.threads), agents = use((s) => s.machine?.agents);
   const [git, setGit] = useState<Checkout | null>(null);
   useEffect(() => { void loadStandings(p.id); setGit(null); call<Checkout>("checkout", { project: p.id }).then(setGit, () => {}); }, [p.id]);
@@ -123,8 +125,8 @@ export function ProjectPage({ p }: { p: Project }) {
     <Block title="New copies"><Setting title="Setup" hint="Runs once in each thread’s copy."><Field label="Setup command" placeholder="None" value={p.setupCmd} onSave={(setupCmd) => edit({ setupCmd })} /></Setting>
       <Setting title={`${place === "VM" ? "VM" : "Container"} image`} hint="Has to include what your tests need."><Field label="VM image" value={p.vmImage} onSave={(vmImage) => edit({ vmImage })} /></Setting>
       <Setting title={`${place === "VM" ? "VM" : "Container"} setup`} hint={`Runs before the tests in each new ${place}.`}><Field label="VM setup" placeholder="None" value={p.vmSetup} onSave={(vmSetup) => edit({ vmSetup })} /></Setting></Block>
-    <section className="block"><div className="card"><div className="set"><div>Remove from Orson<p>{n ? `Deletes its ${n === 1 ? "thread and that thread’s copy" : `${n} threads and their copies`}. ` : ""}Your folder stays as it is.</p></div>
-      <Button kind="solid" className="bad" onClick={() => set({ over: { kind: "sure", title: `Remove ${p.name}?`, yes: "Remove", text: `${n ? `This deletes ${n === 1 ? "its thread" : `its ${n} threads`} for good, with any changes you haven’t applied or committed. ` : ""}Your folder and its branches stay as they are.`, run: async () => { await call("removeProject", { id: p.id }); removeProject(p.id); } } })}>Remove</Button></div></div></section>
+    <section className="block"><div className="card"><div className="set"><div>Remove from Orson<p>{n ? `Deletes its ${n === 1 ? "thread and that thread’s copy" : `${n} threads and their copies`}. ` : ""}{known > 0 && `Its ${known === 1 ? "note goes" : `${known} notes go`} too. `}Your folder stays as it is.</p></div>
+      <Button kind="solid" className="bad" onClick={() => set({ over: { kind: "sure", title: `Remove ${p.name}?`, yes: "Remove", text: `${n ? `This deletes ${n === 1 ? "its thread" : `its ${n} threads`} for good, with any changes you haven’t applied or committed. ` : ""}${known ? `What agents know about it goes too: ${plural(known, "note")}. ` : ""}Your folder and its branches stay as they are.`, run: async () => { await call("removeProject", { id: p.id }); removeProject(p.id); } } })}>Remove</Button></div></div></section>
   </Page>;
 }
 
@@ -199,7 +201,7 @@ function AppsBlock() {
 }
 const Keys = ({ label, keys }: { label: string; keys: string[] }) => <div className="line keys"><span className="grow">{label}</span><span className="line" style={{ gap: 3 }}>{keys.map((k, i) => <kbd key={i}>{k}</kbd>)}</span></div>;
 export function SettingsPage() {
-  const s = use((x) => x.settings), room = use((x) => x.room), project = use((x) => x.project), [at, setAt] = useState(false);
+  const s = use((x) => x.settings), newer = use((x) => x.newer), room = use((x) => x.room), project = use((x) => x.project), [at, setAt] = useState(false);
   const mod = mac ? "⌘" : "Ctrl";
   return <Page><h1 className="big">Settings</h1>
     <Block title="Look"><Looks /><Setting title="Appearance"><Segs label="Appearance" value={s.theme} options={[["system", "System"], ["dark", "Dark"], ["light", "Light"]]} onPick={(theme) => recolor({ theme })} /></Setting><Setting title="Wrap long lines in changes"><Switch label="Wrap long lines" on={s.wrap} onFlip={(wrap) => void change({ wrap })} /></Setting></Block>
@@ -208,9 +210,11 @@ export function SettingsPage() {
       <Setting title="Agents may" hint={ACCESS[s.access][1]}><Segs label="What agents may do" value={s.access} options={(Object.keys(ACCESS) as Access[]).map((a) => [a, ACCESS[a][0]])} onPick={(access) => void change({ access })} /></Setting>
       <Setting title="Agents at the same time" hint={`Automatic is ${room.suits}, which suits this ${computer}’s memory. Local models always run one at a time.`}><Segs label="Agents at the same time" value={s.atOnce} options={[[null, "Automatic"], ...[1, 2, 3, 4, 6, 8].filter((n) => n <= room.most).map((n): [number, string] => [n, String(n)])]} onPick={(atOnce) => void change({ atOnce })} /></Setting></Block>
     <AutoRules project={project} />
+    <Block title="Memory"><Setting title="When an agent learns something about a project" hint="It can suggest a note. Nothing is kept until you say so."><Segs label="When an agent learns something" value={s.learn ? "ask" : "no"} options={[["ask", "Ask me"], ["no", "Ignore it"]]} onPick={(v) => void change({ learn: v === "ask" })} /></Setting></Block>
     <AppsBlock />
-    <Block title="Tell me when"><Setting title="A thread finishes"><Switch label="A thread finishes" on={s.tellDone} onFlip={(tellDone) => void change({ tellDone })} /></Setting><Setting title="Tests still fail, or an agent gets stuck"><Switch label="Tests still fail, or an agent gets stuck" on={s.tellStuck} onFlip={(tellStuck) => void change({ tellStuck })} /></Setting></Block>
+    <Block title="Tell me when"><Setting title="A thread finishes"><Switch label="A thread finishes" on={s.tellDone} onFlip={(tellDone) => void change({ tellDone })} /></Setting><Setting title="Tests still fail, or an agent gets stuck"><Switch label="Tests still fail, or an agent gets stuck" on={s.tellStuck} onFlip={(tellStuck) => void change({ tellStuck })} /></Setting>
+      <Setting title="A new version of Orson is out" hint="Orson looks at its releases on GitHub once a day. It sends nothing about you."><Switch label="A new version of Orson is out" on={s.tellNew} onFlip={(tellNew) => void change({ tellNew })} /></Setting></Block>
     <section className="block"><header><h2>Shortcuts</h2></header><div className="card"><Keys label="New thread" keys={[mod, "N"]} /><Keys label="Search" keys={[mod, "K"]} /><Keys label="Open a project" keys={[mod, "O"]} /><Keys label="Show or hide sidebar" keys={[mod, "B"]} /><Keys label="Show or hide changes" keys={[mod, "D"]} /><Keys label="Show or hide terminal" keys={[mod, "J"]} /><Keys label="Stop the agent" keys={["esc"]} />{s.apps && <Keys label="Stop every agent in your apps, from anywhere" keys={["esc", "esc"]} />}</div></section>
-    <div className="line small t3" style={{ marginTop: 28, padding: "0 2px" }}>Orson Code {VERSION}<span className="grow" /><Button onClick={() => set({ welcome: true })}>Show the welcome again</Button><Button onClick={() => void attempt(openLicenses)}>Open source licenses</Button></div>
+    <div className="line small t3" style={{ marginTop: 28, padding: "0 2px" }}>Orson Code {VERSION}{newer && <Button onClick={() => set({ over: { kind: "newer" } })}>{newer} is ready</Button>}<span className="grow" /><Button onClick={() => set({ welcome: true })}>Show the welcome again</Button><Button onClick={() => void attempt(openLicenses)}>Open source licenses</Button></div>
   </Page>;
 }

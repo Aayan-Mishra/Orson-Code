@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { call, hasPages, inApp, inTurn, openUrl, pages, pickFolder, subscribe } from "./api.ts";
-import type { AgentInfo, Event, Fix, Machine, Member, Message, Need, Project, Push, Room, Settings, Setup, Standing, Thread } from "./types.ts";
+import type { AgentInfo, Event, Fix, Idea, Machine, Member, Message, Need, Notes, Project, Push, Room, Settings, Setup, Standing, Thread } from "./types.ts";
 
-export type View = { kind: "new" } | { kind: "thread"; id: string } | { kind: "agents" } | { kind: "project"; id: string } | { kind: "tree"; id: string } | { kind: "settings" };
+export type View = { kind: "new" } | { kind: "thread"; id: string } | { kind: "agents" } | { kind: "project"; id: string } | { kind: "tree"; id: string } | { kind: "memory"; id: string | null } | { kind: "settings" };
 /** What's open on top of the view. */
-export type Over = { kind: "search" } | { kind: "ship"; id: string } | { kind: "commit"; id: string; push: boolean } | { kind: "setup"; tool: string; need: Need } | { kind: "custom" } | { kind: "rename"; id: string }
+export type Over = { kind: "search" } | { kind: "ship"; id: string } | { kind: "commit"; id: string; push: boolean } | { kind: "setup"; tool: string; need: Need } | { kind: "custom" } | { kind: "newer" } | { kind: "rename"; id: string } | { kind: "note"; project: string; /** What it says now. */ was: string | null; /** The suggestion it’s for. */ idea?: string }
   | { kind: "sure"; title: string; text: string; yes: string; run: () => Promise<unknown> };
 export interface Panel { open: boolean; tab: "changes" | "terminal" | "browser" | "tree"; /** Which message's changes, or all of them. */ turn: number | null; /** Which part of a team's work. */ part: string | null; /** A file to go to once its changes are there. */ file: string | null }
 /** What Orson's browser shows next to a thread. Without a width it's as wide as there is room. */
@@ -13,12 +13,16 @@ export interface Tab { url: string; wide: number | null }
 interface State {
   loaded: boolean; broken: string | null; projects: Record<string, Project>; threads: Record<string, Thread>;
   machine: Machine | null; settings: Settings; room: Room; setups: Setup[];
+  /** The version that's out, if this one is older. */
+  newer: string | null;
   /** Loaded when a thread is opened. */
   events: Record<string, Event[]>;
   /** Text being written right now, by thread. */
   live: Record<string, string>;
   /** How agents do in each project, once something has asked. */
   standings: Record<string, Standing[]>;
+  /** What agents suggested, and what they know about each project once something has asked. */
+  ideas: Idea[]; notes: Record<string, Notes>;
   view: View; over: Over | null; project: string | null; side: boolean; panel: Panel; welcome: boolean;
   /** By thread. */
   tabs: Record<string, Tab>;
@@ -28,8 +32,8 @@ export const saved = <T,>(k: string, or: T): T => { try { return JSON.parse(loca
 export const keep = (k: string, v: unknown) => localStorage.setItem(`orson.${k}`, JSON.stringify(v));
 
 let state: State = {
-  loaded: false, broken: null, projects: {}, threads: {}, machine: null, room: { suits: 2, most: 8 }, setups: [], events: {}, live: {}, standings: {},
-  settings: { theme: saved("theme", "system"), look: saved("look", "graphite"), wrap: true, agent: null, auto: {}, access: "write", atOnce: null, tellDone: true, tellStuck: true, apps: false, appRules: {}, pace: "even" },
+  loaded: false, broken: null, projects: {}, threads: {}, machine: null, room: { suits: 2, most: 8 }, setups: [], newer: null, events: {}, live: {}, standings: {}, ideas: [], notes: {},
+  settings: { theme: saved("theme", "system"), look: saved("look", "graphite"), wrap: true, agent: null, auto: {}, access: "write", atOnce: null, tellDone: true, tellStuck: true, tellNew: true, learn: true, apps: false, appRules: {}, pace: "even" },
   view: { kind: "new" }, over: null, project: saved<string | null>("project", null), side: innerWidth > 780 && saved("side", true), panel: { open: innerWidth > 1080 && saved("panel", true), tab: "changes", turn: null, part: null, file: null }, welcome: false, tabs: {}, toast: null,
 };
 const listeners = new Set<() => void>();
@@ -61,6 +65,9 @@ function apply(p: Push) {
     case "machine": keep("machine", p.machine); return set({ machine: p.machine });
     case "settings": return set({ settings: p.settings });
     case "setups": return set({ setups: p.setups });
+    case "newer": return set({ newer: p.version });
+    case "idea": return set({ ideas: [...state.ideas.filter((i) => i.id !== p.idea.id), p.idea] });
+    case "notes": if (state.notes[p.project]) void loadNotes(p.project); return;
     case "notice": case "desk": return;
     case "thread": {
       const was = state.threads[p.thread.id];
@@ -93,13 +100,13 @@ function apply(p: Push) {
 export async function start() {
   try {
     await subscribe(apply);
-    const s = await call<{ projects: Project[]; threads: Thread[]; machine: Machine | null; settings: Settings; room: Room; setups: Setup[] }>("state");
+    const s = await call<{ projects: Project[]; threads: Thread[]; machine: Machine | null; settings: Settings; room: Room; setups: Setup[]; newer: string | null; ideas: Idea[] }>("state");
     const by = <T extends { id: string }>(l: T[]) => Object.fromEntries(l.map((x) => [x.id, x]));
     const projects = by(s.projects);
     set({
       loaded: true, projects, threads: by(s.threads), 
       // Looking for agents takes a few seconds, so start from what was there last time.
-      machine: s.machine ?? remembered(), settings: s.settings, room: s.room, setups: s.setups,
+      machine: s.machine ?? remembered(), settings: s.settings, room: s.room, setups: s.setups, newer: s.newer, ideas: s.ideas,
       project: state.project && projects[state.project] ? state.project : s.projects[0]?.id ?? null, welcome: !s.projects.length && !saved("welcomed", false),
     });
   } catch (e) { return set({ broken: (e as Error).message }); }
@@ -112,7 +119,7 @@ export function go(view: View) {
   const same = view.kind === "thread" && state.view.kind === "thread" && state.view.id === view.id;
   set({ view, over: null, ...(!same && { panel: { ...state.panel, turn: null, part: null } }), ...(slim.matches && { side: false }) });
   watching();
-  if (view.kind === "project" || view.kind === "tree") chooseProject(view.id);
+  if ((view.kind === "project" || view.kind === "tree" || view.kind === "memory") && view.id) chooseProject(view.id);
   if (view.kind !== "thread") return;
   const t = state.threads[view.id];
   if (t) chooseProject(t.projectId);
@@ -128,6 +135,8 @@ export function loadEvents(id: string) {
     set({ events: { ...state.events, [id]: [...list, ...(state.events[id] ?? []).filter((e) => !seen.has(e.id))] } });
   });
 }
+/** The file can be changed outside Orson, so ask again whenever it matters. */
+export const loadNotes = (project: string) => attempt(async () => { const n = await call<Notes>("notes", { project }); set({ notes: { ...state.notes, [project]: n } }); });
 export const loadStandings = async (project: string) => { const list = await call<Standing[]>("standings", { project }).catch(() => []); set({ standings: { ...state.standings, [project]: list } }); };
 export function chooseProject(id: string) { if (id !== state.project) { keep("project", id); set({ project: id }); } if (!state.standings[id]) void loadStandings(id); }
 // Below this the sidebar lies over the page, so it only opens while it's needed.
@@ -187,7 +196,7 @@ export async function openProject(title = "Open a project"): Promise<Project | u
 }
 export function removeProject(id: string) {
   const projects = without(state.projects, id);
-  set({ projects, project: Object.keys(projects)[0] ?? null });
+  set({ projects, project: Object.keys(projects)[0] ?? null, ideas: state.ideas.filter((i) => i.projectId !== id), notes: without(state.notes, id) });
   go({ kind: "new" });
 }
 

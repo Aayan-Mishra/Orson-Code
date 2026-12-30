@@ -6,6 +6,7 @@ import { call, openUrl } from "./api.ts";
 import { Beside } from "./Beside.tsx";
 import { Button, Face, Icon, Logo, Menu, NEED, Ring, Row, Stat, Tap, Turner, clock, count, modelName, plural, span, useSlide, useTick } from "./bits.tsx";
 import { Box, saveCheck } from "./Box.tsx";
+import { Knew, Learned } from "./Memory.tsx";
 import { attempt, AUTO, busy, drafts, fixIt, go, keep, lastTurn, loadEvents, loadStandings, openLink, say, set, saved, setPanel, stop, use, widen } from "./store.ts";
 import type { Access, Checkout, Event, Member, Part, Segment, Standing, Thread, Turn } from "./types.ts";
 
@@ -82,7 +83,7 @@ const NONE: Event[] = [];
 function PartLog({ t, segments, now }: { t: Thread; segments: Segment[]; now: number }) {
   const events = use((s) => s.events[t.id]) ?? NONE, live = use((s) => s.live[t.id]);
   useEffect(() => { void loadEvents(t.id); }, [t.id]);
-  const list = events.filter((e) => e.kind !== "user").slice(-40);
+  const list = events.filter((e) => e.kind !== "user" && e.kind !== "known").slice(-40);
   return <div className="open in"><Bars list={segments} now={now} label={story(segments)} />{list.length ? <Log list={list} from={t.turns[0]?.startedAt ?? t.createdAt} /> : <p className="t3">Nothing yet.</p>}{live && <p className="t2 cut">{live.trim().split("\n").at(-1)}</p>}</div>;
 }
 function Parts({ turn }: { turn: Turn }) {
@@ -140,10 +141,11 @@ function Oops({ text, agent, last }: { text: string; agent: string; last: boolea
 const By = ({ agent, name, children }: { agent: string; name: string; children?: ReactNode }) => <div className="by"><Face agent={agent} /><span className="w5">{name}</span>{children && <span className="t3 cut">{children}</span>}</div>;
 
 const TurnView = memo(({ t, turn, before, events, live, last, onHand }: { t: Thread; turn: Turn; before: Turn | undefined; events: Event[]; live: string; last: boolean; onHand: (m: Member, text: string) => void }) => {
-  const threads = use((s) => s.threads), [peek, setPeek] = useState(false);
+  const threads = use((s) => s.threads), ideas = use((s) => s.ideas), [peek, setPeek] = useState(false);
   const running = !turn.endedAt, isTeam = turn.parts.length > 0;
+  const knew = events.find((e) => e.kind === "known"), learned = ideas.filter((i) => i.thread === t.id && i.turn === turn.n).sort((a, b) => a.at - b.at);
   const { steps, words, failed } = useMemo(() => {
-    const list = events.filter((e) => e.kind !== "user");
+    const list = events.filter((e) => e.kind !== "user" && e.kind !== "known");
     // What it said last is the answer. What it said on the way belongs to the steps.
     const end = list.findLastIndex((e) => e.kind === "text");
     let from = end;
@@ -174,6 +176,7 @@ const TurnView = memo(({ t, turn, before, events, live, last, onHand }: { t: Thr
   const head = turn.auto ? chose : turn.agent === AUTO.agent ? running ? "is choosing an agent" : null : swapped ? `took over from ${before.agentName}` : isTeam || t.status === "planning" && last ? "leads this one" : before?.model === turn.model ? null : turn.model === "default" ? null : modelName(agents, turn.agent, turn.model);
   const body = <>
     <By agent={turn.agent} name={turn.agentName}>{head}</By>
+    {knew && <Knew e={knew} />}
     {!running && !(turn.outcome === "error" && !steps.length) && <How turn={turn} steps={steps} cmd={t.check.cmd} />}
     {words.filter((e) => e.at <= began || !isTeam).map(one)}
     {isTeam && <Parts turn={turn} />}
@@ -183,6 +186,7 @@ const TurnView = memo(({ t, turn, before, events, live, last, onHand }: { t: Thr
     {turn.outcome === "stopped" && turn.error && <p className="small t3">{turn.error}</p>}
     {failed && <Failed e={failed} />}
     {!running && !turn.undone && (turn.files.length > 0 || turn.before) && <After t={t} turn={turn} last={last} />}
+    {!running && learned.map((i) => <Learned key={i.id} i={i} />)}
     {last && !busy(t) && turn.passed === false && <Hand t={t} turn={turn} onHand={onHand} />}
   </>;
   return <article className="turn">

@@ -317,3 +317,18 @@ fn a_team_works_even_if_only_one_agent_fits_at_a_time() {
     work.sort();
     assert!(work.windows(2).all(|w| w[1].0 >= w[0].1), "one at a time: {work:?}");
 }
+
+#[test]
+fn what_a_team_learns_shows_up_in_its_own_thread() {
+    let lead = lead(&format!("orson-memory suggest 'The plan is in docs/plan.md.' >/dev/null; {}", plan(&[("Look", "helper", "LOOK-IT-UP", &[]), ("Write", "helper", "WRITE-IT", &[1])])), "", "echo Finished.");
+    let a = App::new(&[("lead", &lead), ("helper", "case \"$1\" in *WRITE-IT*) orson-memory suggest 'The API wants dates in UTC.' 'I tried both.' >/dev/null; echo b > b.txt;; *) echo a > a.txt;; esac; echo Done.")]);
+    let (_, p) = a.repo(FILES);
+    a.call("writeNote", json!({ "project": p, "text": "Prices are in cents." })).unwrap();
+    let id = go(&a, &p, &["helper"], json!({}));
+    let t = a.settle(&id);
+    assert_eq!((t.turns[0].outcome, t.turns[0].parts.len()), (Some(Outcome::Done), 2), "{:?}", t.turns[0].error);
+    let mut l: Vec<Idea> = serde_json::from_value(a.call("state", json!({})).unwrap()["ideas"].clone()).unwrap();
+    l.sort_by_key(|i| i.at);
+    assert_eq!(l.iter().map(|i| (i.text.as_str(), i.agent.as_str(), i.thread == id, i.turn)).collect::<Vec<_>>(), [("The plan is in docs/plan.md.", "lead", true, 1), ("The API wants dates in UTC.", "helper", true, 1)]);
+    for k in 0..2 { assert_eq!(a.events(&part(&a, &t, k).id).iter().filter(|e| e.kind == Kind::Known).count(), 1, "everyone starts with what's known"); }
+}

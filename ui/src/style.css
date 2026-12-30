@@ -310,3 +310,16 @@ dialog.over { position: fixed; width: 100%; height: 100%; max-width: none; max-h
 /* Agents in other apps */
 .nevers { margin-top: 5px; color: var(--t2); } .nevers li { display: flex; align-items: center; gap: 7px; min-height: 23px; } .nevers svg { color: var(--t3); }
 .points { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 9px 16px; max-width: 420px; } .points > span { display: inline-flex; align-items: flex-start; } .points .nametag { margin: 9px 0 0 -7px; }
+
+/* ---- Memory */
+.live.n, .n.live { color: var(--live); }
+.newer { gap: 0; margin-top: 6px; border-radius: 9px; background: var(--f1); box-shadow: inset 0 0 0 var(--hair) var(--edge); } .newer > .row { flex: 1; min-width: 0; margin: 0; } .newer > .b { flex: none; margin-right: 2px; }
+.link { display: inline; padding: 0; color: inherit; text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 35%, transparent); text-underline-offset: 2.5px; } .link:hover { color: var(--t1); }
+.item.top { align-items: flex-start; padding: 13px 0; } .item.top .face { margin-top: 2px; } .item .who-is b.long { white-space: normal; text-wrap: pretty; overflow-wrap: anywhere; } .item .long > button { display: inline; font: inherit; text-align: left; white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; } .item.top em { overflow-wrap: anywhere; }
+.item .acts { display: flex; align-items: center; gap: 2px; flex: none; margin-right: -4px; } .item .acts .solid { margin-left: 4px; }
+em.warn, em.was { display: block; margin-top: 4px; font-style: normal; } .item em.warn, em.warn { color: var(--live); } em.warn svg { display: inline; vertical-align: -2px; margin-right: 6px; } em.was s { text-decoration-color: color-mix(in srgb, currentColor 55%, transparent); }
+.learned { font-size: 13px; line-height: 20px; } .learned > header { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 16px 0 14px; } .learned > header svg { color: var(--live); } .learned > header > .cut { flex: 0 1 auto; }
+.learned > p { padding: 0 16px; font-size: 14px; line-height: 22px; text-wrap: pretty; overflow-wrap: anywhere; } .learned > .fld { width: calc(100% - 24px); margin: 0 12px; font-size: 14px; line-height: 22px; } .learned > div { padding: 5px 16px 0; overflow-wrap: anywhere; } .learned > footer { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding: 8px 9px 9px; } .learned > footer .solid { margin-left: 4px; }
+.knew { margin-bottom: -10px; } .knew > button > svg:first-child { color: var(--ico); } .how.knew .card { padding: 10px 16px; margin-bottom: 10px; } .knew li { position: relative; padding: 2px 0 2px 16px; color: var(--t2); overflow-wrap: anywhere; } .knew li::before { content: ""; position: absolute; left: 2px; top: 11px; width: 4px; height: 4px; border-radius: 50%; background: var(--ico); }
+.came { margin-top: 8px; padding: 12px 14px; font-size: 13px; line-height: 20px; } .came > div + div { margin-top: 8px; overflow-wrap: anywhere; } .panel .body h2.small { margin-top: 18px; font-weight: 400; } .panel .body label .fld.note { font-size: 14px; line-height: 22px; }
+@media (max-width: 620px) { .item.top { flex-wrap: wrap; } .item.top .acts { flex-basis: 100%; justify-content: flex-end; } }

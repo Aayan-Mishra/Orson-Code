@@ -18,7 +18,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("agent", "Choose who works on it, alone or as a team"), ("access", "Choose what agents may do"), ("test", "What has to pass after every change, like /test npm test"),
     ("diff", "Look at the changes"), ("apply", "Put the changes in your folder"), ("undo", "Take back what the last message changed"),
     ("commit", "Commit the changes to a branch"), ("push", "Push that branch"), ("pr", "Commit, push and open a pull request"),
-    ("threads", "Pick up another thread"), ("new", "Start a new thread"), ("stop", "Stop the agent"), ("help", "Keys and commands"), ("quit", "Leave. Agents finish what they’re doing"),
+    ("memory", "What agents know about this project, and what they suggest"), ("threads", "Pick up another thread"), ("new", "Start a new thread"), ("stop", "Stop the agent"), ("help", "Keys and commands"), ("quit", "Leave. Agents finish what they’re doing"),
 ];
 const SPIN: &[char] = &['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
@@ -43,6 +43,8 @@ pub struct Chat {
     last: Block,
     input: Input,
     menu: Option<Menu>,
+    /// Suggestions for notes that have been on the screen, by the number they had.
+    shown: Vec<String>,
     /// What the agent is writing right now.
     live: String,
     /// Events and ends of turns that are on the screen already.
@@ -69,7 +71,7 @@ pub fn run(wishes: &Wishes, first: Option<String>, resume: Option<Option<String>
     if !wishes.who.is_empty() && b.machine.is_none() { wait_for_agents(&mut b, &rx); }
     let who = if wishes.who.is_empty() { b.usual(&p.id) } else { wishes.who.iter().map(|w| b.member(w)).collect::<Res<Vec<_>>>()? };
     let access = wishes.access.unwrap_or(b.settings.access);
-    let mut c = Chat { b, p, id: None, who, access, here: wishes.here, check: wishes.untested.then(String::new), screen: Screen::new(), above: vec![], last: Block::None, input: Input::default(), menu: None, live: String::new(),
+    let mut c = Chat { b, p, id: None, who, access, here: wishes.here, check: wishes.untested.then(String::new), screen: Screen::new(), above: vec![], last: Block::None, input: Input::default(), menu: None, shown: vec![], live: String::new(),
         told: HashSet::new(), ended: HashSet::new(), named: 0, job: None, hint: None, files: None, standings: vec![], explained: false, leaving: None, tx: tx.clone() };
     tty::tidy_up();
     c.welcome(resumed.is_none());
@@ -139,6 +141,7 @@ impl Chat {
         let on = checkout["branch"].as_str().filter(|b| !b.is_empty()).map(|b| format!(" on {b}")).unwrap_or_default();
         let mut l = vec![vec![], line!["  ", BOLD "Orson Code", " ", DIM orson::link::VERSION], line!["  ", DIM format!("{}{on}. {}", self.p.name, if self.here { "Agents work right in this folder." } else { "Agents work in a copy, so your folder isn’t touched." })]];
         if checkout["dirty"] == true && !self.here { l.push(line!["  ", AMBER "Your latest edits aren’t committed. Agents start from your last commit, so they won’t see them."]); }
+        if let Some(v) = &self.b.newer { l.push(newer(v)); }
         let l = l.iter().flat_map(|l| wrap(l, self.most(), 2)).collect();
         self.put(Block::Other, l);
         let threads: Vec<Line> = self.b.list(&self.p.id).iter().take(3).map(|t| self.row(t)).collect();
@@ -202,6 +205,7 @@ impl Chat {
         let step = |l: Line| cut(&l, self.most());
         match e.kind {
             Kind::User => {}
+            Kind::Known => { let n = if title == "1" { "1 note".into() } else { format!("{title} notes") }; self.put(Block::Steps, vec![line!["  ", DIM format!("Started with {n} about this project")]]); }
             Kind::Text => { self.live.clear(); let l = markdown(&e.body, self.most()); if !l.is_empty() { self.put(Block::Other, l); } }
             Kind::Tool => { let (verb, rest) = title.split_once(' ').unwrap_or((title.as_str(), "")); let l = step(line!["  ", DIM format!("{verb} "), rest]); self.put(Block::Steps, vec![l]); }
             Kind::Vm => { let l = step([if e.ok == Some(false) { line!["  ", RED "✗ "] } else { line!["  ", GREEN "✓ "] }, line![title, DIM "  in a VM"]].concat()); self.put(Block::Steps, vec![l]); }
@@ -348,6 +352,15 @@ impl Chat {
                 if thread.status == Status::Idle { self.end_before(u32::MAX); self.seen(); }
             }
             Push::ThreadDeleted { id } if Some(id) == self.id.as_ref() => { self.id = None; self.say(line!["  ", DIM "This thread was deleted in the app."]); }
+            Push::Idea { idea } if Some(&idea.thread) == self.id.as_ref() && idea.said == Said::Waiting && !self.shown.contains(&idea.id) => {
+                self.shown.push(idea.id.clone());
+                let n = self.shown.len();
+                let mut l = vec![line!["  ", AMBER "Worth remembering? ", idea.text]];
+                l.extend(careful(idea));
+                l.push(line!["  ", DIM format!("/memory keep {n} so every agent here knows it, or /memory drop {n}")]);
+                self.put(Block::Other, l.iter().flat_map(|l| wrap(l, self.most(), 2)).collect());
+            }
+            Push::Newer { version: Some(v) } => self.hint = Some((format!("Orson {v} is ready. /help says how to get it."), Instant::now() + Duration::from_secs(20))),
             Push::Project { project } if project.id == self.p.id => self.p = project.clone(),
             Push::Machine { machine } if !machine.agents.iter().any(|a| a.ready) && self.id.is_none() => self.hint = Some(("No agent is ready yet. /agent shows what each one needs.".into(), Instant::now() + Duration::from_secs(20))),
             Push::Machine { .. } => if let Some(m) = self.menu.take_if(|m| m.what == What::Agent) { self.agents(); if let Some(n) = &mut self.menu { if !m.find.is_empty() { n.at = 0; } (n.find, n.picked) = (m.find, m.picked); } },
@@ -517,6 +530,7 @@ impl Chat {
             }
             ("new", _) => { (self.id, self.named, self.explained) = (None, 0, false); self.live.clear(); self.ended.clear(); self.say(line!["  ", DIM "A new thread starts with your next message."]); }
             ("help", _) => self.help(),
+            ("memory", _) => if let Err(e) = self.memory(rest) { self.fail(&e); },
             ("test", t) => {
                 let cmd = if matches!(rest, "off" | "none") { "" } else { rest };
                 let now = t.as_ref().map(|t| t.check.cmd.clone()).or(self.check.clone()).unwrap_or(self.p.check_cmd.clone());
@@ -587,14 +601,55 @@ impl Chat {
         menu.at = menu.items.iter().position(|i| i.value == now).unwrap_or(0);
         self.menu = Some(menu);
     }
+    /// Numbers mean what was on the screen last, even if there's more by now.
+    fn memory(&mut self, rest: &str) -> Res<()> {
+        let (what, rest) = rest.split_once(char::is_whitespace).map_or((rest, ""), |(a, b)| (a, b.trim()));
+        let one = |c: &Chat| -> Res<Idea> { rest.parse::<usize>().ok().and_then(|n| c.shown.get(n.checked_sub(1)?)).and_then(|id| c.b.ideas.iter().find(|i| i.id == *id)).cloned().ok_or("Which one? /memory shows them with a number.".into()) };
+        match what {
+            "keep" => { let i = one(self)?; self.b.call::<Value>("keepIdea", json!({ "id": i.id }))?; self.done(&format!("Every agent in {} knows this from now on: {}", self.p.name, i.text)); }
+            "drop" => { let i = one(self)?; self.b.call::<Value>("dropIdea", json!({ "id": i.id }))?; self.done(&format!("Not kept: {}", i.text)); }
+            "add" if !rest.is_empty() => { self.b.call::<Value>("writeNote", json!({ "project": self.p.id, "text": rest }))?; self.done(&format!("Every agent in {} knows this from now on", self.p.name)); }
+            "" => {
+                let known: Value = self.b.call("notes", json!({ "project": self.p.id }))?;
+                let waiting: Vec<Idea> = self.b.waiting(&self.p.id).into_iter().cloned().collect();
+                let mut l: Vec<Line> = vec![];
+                for n in known["notes"].as_array().into_iter().flatten() {
+                    l.push(line!["  • ", n["text"].as_str().unwrap_or_default()]);
+                    if let Some(by) = n["by"].as_str() { l.push(line!["    ", DIM by]); }
+                }
+                if l.is_empty() { l.push(line!["  ", DIM "Agents don’t know anything about this project yet. Tell them something with /memory add"]); }
+                self.shown = waiting.iter().map(|i| i.id.clone()).collect();
+                if !waiting.is_empty() { l.push(vec![]); l.push(line!["  ", AMBER "Waiting for you", DIM "  /memory keep 1 or /memory drop 1"]); }
+                for (n, i) in waiting.iter().enumerate() {
+                    l.push(line![format!("  {}. ", n + 1), i.text]);
+                    l.extend(careful(i));
+                }
+                l.push(vec![]);
+                l.push(line!["  ", DIM format!("It’s all in {}", tilde(known["file"].as_str().unwrap_or_default()))]);
+                self.put(Block::Other, l.iter().flat_map(|l| if l.is_empty() { vec![vec![]] } else { wrap(l, self.most(), 4) }).collect());
+            }
+            _ => return Err("/memory, /memory keep 1, /memory drop 1 or /memory add <what agents should know>".into()),
+        }
+        Ok(())
+    }
     fn help(&mut self) {
         let mut l: Vec<Line> = COMMANDS.iter().map(|(n, w)| line!["  ", pad(&format!("/{n}"), 14), DIM w]).collect();
         l.push(vec![]);
         for (k, w) in [("@", "Mention a file"), ("enter", "Send, or queue while an agent is working"), ("option-enter", "New line. Ending a line with \\ works too"), ("shift-tab", "Switch between editing and looking only"), ("up, down", "Earlier messages"), ("esc", "Stop the agent"), ("ctrl-c twice", "Leave")] { l.push(line!["  ", pad(k, 14), DIM w]); }
+        if let Some(v) = &self.b.newer { l.push(vec![]); l.push(newer(v)); }
         self.put(Block::Other, l);
     }
 }
 
+const UPDATE: &str = if cfg!(windows) { "irm https://orson.aayanmishra.com/install.ps1 | iex" } else { "curl -fsSL https://orson.aayanmishra.com/install.sh | bash" };
+/// What to know before keeping something an agent suggested.
+fn careful(i: &Idea) -> Vec<Line> {
+    let mut l = vec![line!["    ", DIM format!("{}{}", i.agent_name, if i.why.is_empty() { String::new() } else { format!(": {}", i.why) })]];
+    if let Some(old) = &i.instead { l.push(line!["    ", DIM format!("Instead of: {old}")]); }
+    if i.web { l.push(line!["    ", AMBER "It had been outside your project before this, on a website or in a message. Make sure it’s true."]); }
+    l
+}
+fn newer(version: &str) -> Line { line!["  ", format!("Orson {version} is ready. "), DIM "Get it with: ", UPDATE] }
 pub fn applied(n: usize, path: &str) -> String { format!("{} in {path}, not committed yet", if n == 1 { "1 file is".into() } else { format!("{n} files are") }) }
 /// Everything between a finished thread and a pull request that hasn't happened yet.
 pub fn pull(b: &Base, t: &Thread, title: &str, body: &str) -> Vec<(&'static str, Value)> {

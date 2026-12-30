@@ -1,6 +1,6 @@
 //! What survives a restart. Records are JSON so they can grow without migrations.
 
-use crate::types::{Event, Project, Settings, Thread};
+use crate::types::{Event, Idea, Project, Settings, Thread};
 use rusqlite::{Connection, params};
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::Path;
@@ -21,6 +21,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE, data TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS events_thread ON events(thread_id);
+            CREATE TABLE IF NOT EXISTS ideas (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE, data TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
         ").map_err(err)?;
         Ok(Store(db))
@@ -32,6 +33,10 @@ impl Store {
     }
     pub fn projects(&self) -> Res<Vec<Project>> { self.all("projects") }
     pub fn threads(&self) -> Res<Vec<Thread>> { self.all("threads") }
+    pub fn ideas(&self) -> Res<Vec<Idea>> { self.all("ideas") }
+    pub fn save_idea(&self, i: &Idea) -> Res<()> {
+        self.0.execute("INSERT INTO ideas VALUES (?1, ?2, ?3) ON CONFLICT(id) DO UPDATE SET data = excluded.data", params![i.id, i.project_id, json(i)]).map(|_| ()).map_err(err)
+    }
 
     /// Settings that can't be read, say from a newer version, aren't worth refusing to start over.
     pub fn settings(&self) -> Settings { self.all("settings").ok().and_then(|l| l.into_iter().next()).unwrap_or_default() }

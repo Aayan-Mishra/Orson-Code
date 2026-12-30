@@ -133,3 +133,47 @@ fn threads_use_their_projects_check_unless_told_otherwise() {
     let t = a.settle(&new("loser"));
     assert_eq!((t.check.cmd.as_str(), t.check.run_in, t.turns[0].passed, t.turns[0].attempts), ("sh check.sh", RunIn::Host, Some(false), 1));
 }
+
+/// Something that hands out the same text to whoever asks, and counts them.
+fn hand_out(text: &str) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{Read, Write};
+    let (server, asked, text) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)), text.to_string());
+    let (at, n) = (format!("http://{}/latest.txt", server.local_addr().unwrap()), asked.clone());
+    std::thread::spawn(move || for mut s in server.incoming().flatten() {
+        let _ = s.read(&mut [0; 4096]);
+        n.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
+    });
+    (at, asked)
+}
+#[test]
+fn a_newer_version_is_mentioned_unless_the_user_would_rather_not_know() {
+    let count = |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
+    let newer = |a: &App| a.call("state", json!({})).unwrap()["newer"].clone();
+    let a = App::new(AGENTS);
+    assert_eq!(newer(&a), Value::Null, "nobody looks until told where");
+    let (at, asked) = hand_out("version=99.1.0\nmacos-arm64=a.tar.gz 1 ff\n");
+    a.engine.look_for_newer(&at);
+    a.until("it's found", || newer(&a) == "99.1.0");
+    a.until("the interface hears it", || a.pushed.lock().unwrap().iter().any(|p| matches!(p, Push::Newer { version: Some(v) } if v == "99.1.0")));
+    assert_eq!(count(&asked), 1);
+    // Other changes don't make it look again.
+    change(&a, |s| s.wrap = false).unwrap();
+    change(&a, |s| s.tell_new = false).unwrap();
+    assert_eq!(newer(&a), Value::Null, "they don't want to hear about it");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(count(&asked), 1, "and then it doesn't look either");
+    change(&a, |s| s.tell_new = true).unwrap();
+    a.until("it looks right away", || newer(&a) == "99.1.0");
+    assert_eq!(count(&asked), 2);
+
+    // The one that's out is this one, or whatever is at that address isn't a list at all.
+    for text in [format!("version={}\n", orson::link::VERSION), "<html>Sign in to the airport's Wi-Fi. 99.9.9</html>".into()] {
+        let a = App::new(AGENTS);
+        let (at, asked) = hand_out(&text);
+        a.engine.look_for_newer(&at);
+        a.until("it has looked", || count(&asked) == 1);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(newer(&a), Value::Null, "{text}");
+    }
+}

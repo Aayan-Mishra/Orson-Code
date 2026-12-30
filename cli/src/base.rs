@@ -20,7 +20,7 @@ pub fn access(a: Access) -> &'static str { match a { Access::Read => "Look only"
 #[derive(Clone, Default)]
 pub struct Wishes { pub who: Vec<String>, pub access: Option<Access>, pub here: bool, pub untested: bool }
 
-pub struct Base { pub link: Arc<Link>, pub projects: Vec<Project>, pub threads: BTreeMap<String, Thread>, pub machine: Option<Machine>, pub settings: Settings }
+pub struct Base { pub link: Arc<Link>, pub projects: Vec<Project>, pub threads: BTreeMap<String, Thread>, pub machine: Option<Machine>, pub settings: Settings, /** A version that's out, if this one is older. */ pub newer: Option<String>, /** What agents suggested their project should remember. */ pub ideas: Vec<Idea> }
 impl Base {
     pub fn open(news: impl Fn(News) + Send + Clone + 'static, moving: bool) -> Res<Base> {
         // One that was about to leave may still have opened the door.
@@ -31,7 +31,7 @@ impl Base {
         let mut s = link.call("state", json!({}))?;
         fn part<T: serde::de::DeserializeOwned>(v: Value) -> Res<T> { serde_json::from_value(v).map_err(|e| format!("Orson's engine said something odd: {e}")) }
         let threads: Vec<Thread> = part(s["threads"].take())?;
-        let b = Base { link, projects: part(s["projects"].take())?, threads: threads.into_iter().map(|t| (t.id.clone(), t)).collect(), machine: part(s["machine"].take())?, settings: part(s["settings"].take())? };
+        let b = Base { link, projects: part(s["projects"].take())?, threads: threads.into_iter().map(|t| (t.id.clone(), t)).collect(), machine: part(s["machine"].take())?, settings: part(s["settings"].take())?, newer: part(s["newer"].take())?, ideas: part(s["ideas"].take())? };
         if b.machine.is_none() { b.link.call("refresh", json!({}))?; }
         Ok(b)
     }
@@ -43,6 +43,8 @@ impl Base {
             Push::Project { project } => { self.projects.retain(|p| p.id != project.id); self.projects.push(project.clone()); }
             Push::Machine { machine } => self.machine = Some(machine.clone()),
             Push::Settings { settings } => self.settings = settings.clone(),
+            Push::Newer { version } => self.newer = version.clone(),
+            Push::Idea { idea } => { self.ideas.retain(|i| i.id != idea.id); self.ideas.push(idea.clone()); }
             _ => {}
         }
     }
@@ -55,6 +57,12 @@ impl Base {
     pub fn list(&self, project: &str) -> Vec<&Thread> {
         let mut l: Vec<&Thread> = self.threads.values().filter(|t| t.project_id == project && t.part_of.is_none() && !t.archived).collect();
         l.sort_by_key(|t| std::cmp::Reverse(t.updated_at));
+        l
+    }
+    /// The suggestions nobody has decided on yet, first ones first.
+    pub fn waiting(&self, project: &str) -> Vec<&Idea> {
+        let mut l: Vec<&Idea> = self.ideas.iter().filter(|i| i.project_id == project && i.said == Said::Waiting).collect();
+        l.sort_by_key(|i| i.at);
         l
     }
     /// By the first few letters of its id, as `orson threads` shows them.

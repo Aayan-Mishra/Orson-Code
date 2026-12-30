@@ -31,6 +31,7 @@ fn host() -> Res<()> {
     let guests = Guests::default();
     let to = guests.clone();
     let engine = Engine::start(data.clone(), me, Arc::new(move |p| to.tell(&p)))?;
+    engine.look_for_newer(orson::engine::RELEASES);
     let (leave, left) = channel();
     let door = link::open(&engine, &os::real_or(&data), &guests, false, move || { let _ = leave.send(()); })?;
     let (mut alone, stay) = (Instant::now(), Duration::from_secs(5));
@@ -49,7 +50,7 @@ fn start(data: &Path) -> Res<()> {
     let mut c = Command::new(me);
     c.arg("host").current_dir("/").stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
     // If this is running inside something Orson started, the engine still isn't part of that.
-    for k in ["ORSON_RUN", "ORSON_VM_SOCKET", "ORSON_TEAM_SOCKET"] { c.env_remove(k); }
+    for k in ["ORSON_RUN", "ORSON_VM_SOCKET", "ORSON_TEAM_SOCKET", "ORSON_APPS_SOCKET", "ORSON_MEMORY_SOCKET"] { c.env_remove(k); }
     // It keeps ctrl-c and closing the terminal from reaching it.
     os::detach(&mut c);
     let mut child = c.spawn().map_err(|e| e.to_string())?;

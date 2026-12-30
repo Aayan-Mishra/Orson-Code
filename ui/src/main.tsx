@@ -2,6 +2,7 @@ import { Component, StrictMode, useEffect, useLayoutEffect, type ReactNode } fro
 import { createRoot } from "react-dom/client";
 import { inApp, mac, onFull, onMenu, onThread, ready } from "./api.ts";
 import { Button, Tap, Toast } from "./bits.tsx";
+import { MemoryPage } from "./Memory.tsx";
 import { Over } from "./Over.tsx";
 import { Agents, NewThread, ProjectPage, SettingsPage } from "./Pages.tsx";
 import { Side, key } from "./Side.tsx";
@@ -23,6 +24,7 @@ function View() {
   const view = use((s) => s.view), threads = use((s) => s.threads), projects = use((s) => s.projects);
   if (view.kind === "agents") return <Agents />;
   if (view.kind === "settings") return <SettingsPage />;
+  if (view.kind === "memory") return <MemoryPage key={view.id} id={view.id} />;
   if (view.kind === "thread" && threads[view.id]) return <ThreadView key={view.id} t={threads[view.id]!} />;
   if (view.kind === "project" && projects[view.id]) return <ProjectPage key={view.id} p={projects[view.id]!} />;
   if (view.kind === "tree" && projects[view.id]) return <TreePage key={view.id} p={projects[view.id]!} />;

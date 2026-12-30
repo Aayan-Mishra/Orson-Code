@@ -19,7 +19,7 @@ const NPM: &str = "https://registry.npmjs.org";
 const REGISTRY: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
 /// The numbers in a version, wherever they are in the text.
-fn numbers(s: &str) -> Option<(String, [u64; 3])> {
+pub(crate) fn numbers(s: &str) -> Option<(String, [u64; 3])> {
     s.split(|c: char| !c.is_ascii_digit() && c != '.').map(|w| w.trim_matches('.')).find_map(|w| {
         let mut n = w.split('.').map(|x| x.parse().ok());
         let parts = [n.next()??, n.next()??, n.next().flatten().unwrap_or(0)];

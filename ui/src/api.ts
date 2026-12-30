@@ -7,7 +7,7 @@ import type { Push } from "./types.ts";
 
 /** The desktop app talks to the engine directly. While building the interface a browser can too, through a bridge. */
 export const inApp = "__TAURI_INTERNALS__" in window;
-export const mac = /Mac/.test(navigator.userAgent);
+export const mac = /Mac/.test(navigator.userAgent), windows = /Windows/.test(navigator.userAgent);
 
 export async function call<T = void>(method: string, args: object = {}): Promise<T> {
   if (inApp) try { return await invoke<T>("call", { call: { method, args } }); } catch (e) { throw new Error(String(e)); }
@@ -72,6 +72,7 @@ export async function pickFolder(title: string): Promise<string | null> {
   return inApp ? open({ directory: true, canCreateDirectories: true, title }) : prompt(title);
 }
 export const openLicenses = () => inApp ? invoke<void>("licenses") : Promise.reject(new Error("Only the app has these."));
+export const openNotes = (project: string) => invoke<void>("open_notes", { project });
 export async function openUrl(url: string) {
   if (!/^https?:\/\//.test(url)) return;
   if (inApp) await openInBrowser(url); else window.open(url, "_blank", "noopener");

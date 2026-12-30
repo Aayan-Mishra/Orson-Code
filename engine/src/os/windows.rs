@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, STILL_ACTIVE};
 use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject};
-use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED, DETACHED_PROCESS, GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
 pub use uds_windows::{UnixListener, UnixStream};
@@ -18,6 +18,12 @@ pub fn real(p: &Path) -> std::io::Result<PathBuf> {
 }
 /// Nothing to do. What's in a user's own folders is closed to others from the start.
 pub fn private(_: &Path) -> std::io::Result<()> { Ok(()) }
+/// Year, month and day where the user is.
+pub fn today() -> [i32; 3] {
+    // SAFETY: it only writes to what it's given.
+    let t = unsafe { let mut t = std::mem::zeroed(); GetLocalTime(&mut t); t };
+    [t.wYear.into(), t.wMonth.into(), t.wDay.into()]
+}
 /// What an agent leaves as a program is one because of its name.
 pub fn runs(p: &Path) -> bool { p.extension().is_some_and(|x| ENDINGS.iter().chain(&["ps1", "psm1", "vbs", "dll", "msi", "scr"]).any(|e| x.eq_ignore_ascii_case(e))) && p.is_file() }
 const ENDINGS: [&str; 4] = ["exe", "com", "cmd", "bat"];

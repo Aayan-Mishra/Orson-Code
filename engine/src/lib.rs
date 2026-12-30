@@ -11,6 +11,7 @@ pub mod link;
 pub mod local;
 pub mod local_agent;
 pub mod models;
+pub mod notes;
 pub mod os;
 pub mod proc;
 pub mod sandbox;
@@ -41,6 +42,7 @@ pub fn helper(args: &[String]) -> Option<i32> {
         Some("go") => Some(os::fence::go(&args[1..])),
         Some("hermes") => Some(hermes::main(&args[1..])),
         Some("team") => Some(engine::team::client(&args[1..])),
+        Some("memory") => Some(engine::memory::client(&args[1..])),
         Some("apps") => Some(apps::client(&args[1..])),
         _ => None,
     }

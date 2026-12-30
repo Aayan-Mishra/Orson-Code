@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { call, openUrl } from "./api.ts";
+import { call, openUrl, windows } from "./api.ts";
 import { Term, forgetTerm } from "./Beside.tsx";
 import { Button, Icon, Logo, NEED, Sheet, Stat, Switch, Tap, plural, tilde } from "./bits.tsx";
+import { NoteSheet } from "./Memory.tsx";
 import { End, key, since } from "./Side.tsx";
 import { attempt, get, go, loadEvents, openProject, say, set, use, type Over as Which } from "./store.ts";
 import type { Need, Thread } from "./types.ts";
@@ -146,6 +147,17 @@ function CustomAgent() {
     </div><footer><Button className="tall" onClick={close}>Cancel</Button><button type="submit" className="b inv tall" disabled={!name.trim() || !words(command).length}>Add agent</button></footer></form>
   </Sheet>;
 }
+const UPDATE = windows ? "irm https://orson.aayanmishra.com/install.ps1 | iex" : "curl -fsSL https://orson.aayanmishra.com/install.sh | bash";
+function Newer() {
+  const version = use((s) => s.newer), working = use((s) => Object.values(s.threads).filter((t) => t.status !== "idle" && !t.partOf).length), [copied, setCopied] = useState(false);
+  if (!version) return null;
+  return <Sheet label={`Orson ${version} is ready`} width={520} onClose={close}><Head title={`Orson ${version} is ready`} />
+    <div className="body"><p className="t2">You have {VERSION}. To update, run this in {windows ? "PowerShell" : "a terminal"}, then quit Orson and open it again. Your threads and settings stay.</p>
+      <pre className="out sel" style={{ margin: "14px 0 0", whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{UPDATE}</pre>
+      {working > 0 && <p className="small live" style={{ marginTop: 10 }}>{plural(working, "thread")} still working. Quitting would stop {working === 1 ? "it" : "them"}.</p>}</div>
+    <footer><Button className="tall" style={{ marginRight: "auto" }} onClick={() => void openUrl("https://github.com/Aayan-Mishra/Orson-Code/releases/latest")}>What’s new</Button><Button className="tall" onClick={close}>Later</Button>
+      <Button kind="inv" className="tall" data-first onClick={() => { void navigator.clipboard.writeText(UPDATE); setCopied(true); }}>{copied ? "Copied" : "Copy command"}</Button></footer></Sheet>;
+}
 function Rename({ t }: { t: Thread }) {
   const [title, setTitle] = useState(t.title);
   return <Sheet label="Rename thread" width={420} onClose={close}><Head title="Rename thread" /><form onSubmit={(e) => { e.preventDefault(); void attempt(() => call("rename", { thread: t.id, title: title.trim() })); close(); }} style={{ display: "contents" }}>
@@ -161,6 +173,8 @@ export function Over() {
   if (o.kind === "search") return <Search />;
   if (o.kind === "setup") return <SettingUp key={o.tool} tool={o.tool} need={o.need} />;
   if (o.kind === "custom") return <CustomAgent />;
+  if (o.kind === "newer") return <Newer />;
+  if (o.kind === "note") return <NoteSheet key={o.idea ?? o.was} project={o.project} was={o.was} idea={o.idea} />;
   if (o.kind === "sure") return <Sure o={o} />;
   const t = threads[o.id];
   if (!t) return null;

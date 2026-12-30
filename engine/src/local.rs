@@ -46,6 +46,11 @@ pub fn get(url: &str, secs: u64) -> Option<Value> {
     let mut r = agent(Some(secs)).get(url).call().ok()?;
     if r.status().is_success() { r.body_mut().read_json().ok() } else { None }
 }
+/// Plain text, as long as there's no more of it than `most` bytes.
+pub fn text(url: &str, secs: u64, most: u64) -> Option<String> {
+    let mut r = agent(Some(secs)).get(url).call().ok()?;
+    if r.status().is_success() { r.body_mut().with_config().limit(most).read_to_string().ok() } else { None }
+}
 /// Send JSON and read back a line at a time, for as long as it takes.
 pub fn post_lines(url: &str, body: &Value, mut line: impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
     let mut r = agent(None).post(url).send_json(body).map_err(|e| format!("Couldn't reach the model server: {e}"))?;

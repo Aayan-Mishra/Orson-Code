@@ -25,7 +25,7 @@ export interface Thread {
   branch: string | null; branched: string | null; pushed: boolean; prUrl: string | null; team: Member[]; /** Whether the last message left the choice of agent to Orson. */ auto: boolean; partOf: string | null; joins: [string, string][];
   createdAt: number; updatedAt: number; seenAt: number; archived: boolean;
 }
-export interface Event { id: number; threadId: string; turn: number; at: number; kind: "user" | "text" | "tool" | "vm" | "app" | "check" | "retry" | "error" | "note" | "peer" | "join"; title: string | null; body: string; ok: boolean | null }
+export interface Event { id: number; threadId: string; turn: number; at: number; kind: "user" | "text" | "tool" | "vm" | "app" | "check" | "retry" | "error" | "note" | "peer" | "join" | "known"; title: string | null; body: string; ok: boolean | null }
 export type Need = "install" | "signIn" | "update" | "start";
 /** Without a command, the page says what to do. */
 export interface Fix { need: Need; command: string | null; page: string | null }
@@ -35,7 +35,7 @@ export interface AgentInfo { id: string; name: string; ready: boolean; reason: s
 /** Scores are out of 5, more is better, and there's none without a figure to go by. `cost` is in dollars for a million tokens in and out. */
 export interface About { name: string; note: string; price: number | null; smart: number | null; fast: number | null; cost: [number, number] | null; older: boolean; /** How hard it thinks, for agents that list a model once for each. */ effort: string | null; /** For a short name like `opus`: which of the listed models it is now. */ is: string | null }
 export type Look = "graphite" | "midnight" | "pine" | "ember" | "dusk" | "contrast";
-export interface Settings { theme: "system" | "dark" | "light"; look: Look; wrap: boolean; agent: Member | null; auto: Partial<Record<Task, Member>>; access: Access; atOnce: number | null; tellDone: boolean; tellStuck: boolean; /** Agents may work in the user's apps. */ apps: boolean; appRules: Record<string, { name: string; leave: Leave }>; pace: Desk["pace"] }
+export interface Settings { theme: "system" | "dark" | "light"; look: Look; wrap: boolean; agent: Member | null; auto: Partial<Record<Task, Member>>; access: Access; atOnce: number | null; tellDone: boolean; tellStuck: boolean; tellNew: boolean; /** Agents may suggest notes about a project. */ learn: boolean; /** Agents may work in the user's apps. */ apps: boolean; appRules: Record<string, { name: string; leave: Leave }>; pace: Desk["pace"] }
 export type Leave = "allow" | "ask" | "never"
 export interface Room { suits: number; most: number }
 export interface Notice { thread: string; news: "done" | "failing" | "error"; project: string; title: string; body: string }
@@ -65,6 +65,10 @@ export type Push =
   | { type: "project"; project: Project } | { type: "thread"; thread: Thread } | { type: "threadDeleted"; id: string }
   | { type: "event"; event: Event } | { type: "delta"; threadId: string; text: string } | { type: "machine"; machine: Machine }
   | { type: "term"; id: string; data: string } | { type: "termClosed"; id: string }
-  | { type: "settings"; settings: Settings } | { type: "setups"; setups: Setup[] } | { type: "notice"; notice: Notice } | { type: "desk"; desk: Desk };
+  | { type: "settings"; settings: Settings } | { type: "setups"; setups: Setup[] } | { type: "notice"; notice: Notice } | { type: "desk"; desk: Desk } | { type: "newer"; version: string | null } | { type: "idea"; idea: Idea } | { type: "notes"; project: string };
+/** Something an agent thinks every agent in its project should know. */
+export interface Idea { id: string; projectId: string; thread: string; turn: number; title: string; agent: string; agentName: string; text: string; why: string; at: number; /** It had been where anyone can leave it a message. */ web: boolean; /** The note this would take the place of. */ instead: string | null; said: "waiting" | "kept" | "dropped" }
+export interface Note { text: string; by: string | null; /** The suggestion it came from. */ idea: string | null }
+export interface Notes { file: string; notes: Note[]; /** How many an agent doesn’t get to read before it starts. */ left: number }
 /** What it takes to run an agent Orson doesn't know. `{prompt}` and `{model}` in the command are filled in. */
 export interface Custom { id: string; name: string; command: string[]; models?: string[]; acp?: boolean; folders?: string[]; install?: string; login?: string }

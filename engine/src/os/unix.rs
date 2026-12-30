@@ -10,6 +10,12 @@ pub use std::os::unix::net::{UnixListener, UnixStream};
 pub fn real(p: &Path) -> std::io::Result<PathBuf> { p.canonicalize() }
 /// Closed to other users of this computer.
 pub fn private(p: &Path) -> std::io::Result<()> { std::fs::set_permissions(p, PermissionsExt::from_mode(if p.is_dir() { 0o700 } else { 0o600 })) }
+/// Year, month and day where the user is.
+pub fn today() -> [i32; 3] {
+    // SAFETY: both only write to what they're given.
+    let t = unsafe { let (now, mut t) = (libc::time(std::ptr::null_mut()), std::mem::zeroed::<libc::tm>()); libc::localtime_r(&now, &mut t); t };
+    [t.tm_year + 1900, t.tm_mon + 1, t.tm_mday]
+}
 pub fn runs(p: &Path) -> bool { p.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) }
 /// The file that runs when someone asks for this one.
 pub fn program(p: PathBuf) -> Option<PathBuf> { Some(p).filter(|p| runs(p)) }

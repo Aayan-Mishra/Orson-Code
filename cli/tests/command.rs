@@ -28,6 +28,7 @@ impl Place {
             // Only the last thing, since the conversation so far comes along.
             agent("talker", "printf 'You said: '; echo \"$1\" | grep -oxE '(User: )?(one|two)' | tail -1"),
             agent("slow", "echo begun; sleep 40; echo never"), agent("broken", "echo 'no luck' >&2; exit 3"),
+            agent("noter", "orson-memory suggest 'Prices are in cents.' 'The tests say so.' >/dev/null; orson-memory suggest 'Never round them.' >/dev/null; echo Noted."),
         ]);
         std::fs::write(root.join("data/agents.json"), all.to_string()).unwrap();
         let p = Place { _dir: dir, root };
@@ -136,6 +137,33 @@ fn a_conversation() {
     t.until("/ for commands");
     assert!(t.shown().contains("› wait") && t.shown().contains("Stopped after"), "{}", t.shown());
     t.type_("\x04"); assert_eq!(t.ends(), 0);
+}
+
+#[test]
+fn what_agents_know_is_up_to_the_user() {
+    let p = Place::new();
+    let mut t = p.talk(&["-a", "noter", "--no-test"]);
+    t.until("/ for commands");
+    t.type_("look around\r");
+    t.until("Worth remembering? Never round them.");
+    t.until("Noted.");
+    t.type_("/memory drop 2\r");
+    t.until("Not kept: Never round them.");
+    t.type_("/memory\r");
+    t.until("1. Prices are in cents.");
+    t.until("noter: The tests say so.");
+    t.type_("/memory keep 1\r");
+    t.until("knows this from now on: Prices are in cents.");
+    t.type_("/memory keep 7\r");
+    t.until("Which one?");
+    t.type_("/memory add Ship on Fridays\r");
+    t.until("✓ Every agent in proj knows this");
+    t.type_("/memory\r");
+    t.until("• Ship on Fridays");
+    t.type_("/new\r");
+    t.until("A new thread starts");
+    t.type_("again\r");
+    t.until("Started with 2 notes");
 }
 
 #[test]

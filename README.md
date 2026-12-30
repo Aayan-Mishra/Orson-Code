@@ -9,6 +9,7 @@ coding agents you already have, alone or as a team.
 - **Teams.** Give a job to several agents. The first one splits it up, they work at the same time, tell each other what they find, and you get one result.
 - **Nothing touches your folder until you say so.** Every thread works in its own copy, inside a sandbox. On macOS and Linux that also keeps your passwords, documents and other projects out of sight.
 - **Risky things run in a throwaway Linux VM.** Tests can run there after every change, and agents can use one whenever they like.
+- **What one agent learns, the others know.** An agent can suggest a note about a project, like a step the tests need. You keep it or you don't, and every agent that works there from then on starts with what you kept.
 - **Failures go back to the agent.** You hear about it when the tests pass, or when they still don't.
 - **A cursor for every agent.** On a Mac, agents can work in your other apps too, several at the same time, each with a cursor of its own while your mouse stays yours. An island at the top of the screen says what they're thinking. It's off until you turn it on.
 - **A browser next to every thread.** Start what the agent made, look at it at phone, tablet or desktop size, and follow links without leaving Orson. Only on a Mac so far; elsewhere links open in your own browser.
@@ -47,6 +48,14 @@ A project can come from anyone, so Orson doesn't run programs that a project's o
 - **Hooks don't run** when Orson commits or pushes. Your tests still do.
 - **Filters** only work from your own Git settings, not the project's. Orson says so if a project needs one.
 - **Pushing** only goes to servers, not to other folders.
+
+### What they remember
+
+Each project has its own notes, under **Memory** in the sidebar or `/memory` in the terminal.
+
+- **Only you decide what's kept.** No other agent hears a suggestion until you keep it. If the agent had been on a website or in your messages before, Orson says so, because anyone could have left it that idea.
+- **They're in a plain file** in the `memory` folder next to your threads. Change it in any editor. Agents can't write to it from the sandbox.
+- **They stay in their project.** They do go to every agent you use there, and so to its maker. Orson turns away what looks like a password or a key, but it can't recognize all of them.
 
 ### When they use your apps
 
@@ -124,6 +133,8 @@ If `install.sh` or `install.ps1` changed, copy them to the website too.
 | `cli` | The `orson` command. It talks to the app's engine, or starts one in the background |
 | `ui` | The interface, in React |
 | `install.sh`, `install.ps1` | The installers people run, for Mac and Linux and for Windows |
+
+Once a day Orson looks at this repository's releases to see if there's a newer version. It sends nothing about you, and you can turn it off in Settings.
 
 Your threads live in `~/Library/Application Support/Orson Code` on a Mac, `~/.local/share/Orson Code` on Linux and `%APPDATA%\Orson Code` on Windows.
 

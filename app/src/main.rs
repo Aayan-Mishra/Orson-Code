@@ -43,6 +43,21 @@ fn licenses(app: AppHandle) -> Result<(), String> {
     app.opener().open_path(file.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
 
+/// What agents know about a project, where the user can change it. That's their editor for plain
+/// text: .md itself can belong to an app that takes a copy instead, like Notion.
+#[tauri::command]
+fn open_notes(app: AppHandle, engine: State<'_, Arc<Engine>>, project: String) -> Result<(), String> {
+    let file = engine.open_notes(&project)?;
+    #[cfg(target_os = "macos")]
+    let open = |f: &std::path::Path| std::process::Command::new("/usr/bin/open").arg("-t").arg(f).status().is_ok_and(|s| s.success());
+    #[cfg(windows)]
+    let open = |f: &std::path::Path| app.opener().open_path(f.to_string_lossy(), Some("notepad")).is_ok();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let open = |f: &std::path::Path| app.opener().open_path(f.to_string_lossy(), None::<&str>).is_ok();
+    if open(&file) { return Ok(()); }
+    app.opener().reveal_item_in_dir(&file).map_err(|e| e.to_string())
+}
+
 fn tell(app: &AppHandle, n: &Notice) {
     let _ = app.notification().builder().title(&n.title).body(&n.body).show();
 }
@@ -166,7 +181,7 @@ fn main() {
     let app = builder
         .plugin(tauri_plugin_dialog::init()).plugin(tauri_plugin_notification::init()).plugin(tauri_plugin_opener::init())
         .manage(Listener::default())
-        .invoke_handler(tauri::generate_handler![ready, subscribe, call, licenses, pages::page_open, pages::page_place, pages::page_go, pages::page_now, pages::page_close])
+        .invoke_handler(tauri::generate_handler![ready, subscribe, call, licenses, open_notes, pages::page_open, pages::page_place, pages::page_go, pages::page_now, pages::page_close])
         .setup(|app| {
             let handle = app.handle().clone();
             let data = match std::env::var_os("ORSON_DATA") { Some(d) => d.into(), None => app.path().data_dir()?.join("Orson Code") };
@@ -189,6 +204,8 @@ fn main() {
             let Settings { theme, look, .. } = engine.settings();
             // Without it only the command is missing out.
             match link::open(&engine, &data, &guests, true, || {}) { Ok(door) => { app.manage(door); } Err(e) => eprintln!("{e}") }
+            // Tests can have a list of their own.
+            engine.look_for_newer(&std::env::var("ORSON_RELEASES").ok().filter(|_| cfg!(debug_assertions)).unwrap_or(orson::engine::RELEASES.into()));
             app.manage(engine);
             #[cfg(target_os = "macos")]
             {
